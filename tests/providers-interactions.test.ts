@@ -204,7 +204,16 @@ describe('Google Interactions provider Management API integration', () => {
       if (responseKey === 'latest-version') return { 'latest-version': 'v1.0.0' }
       if (responseKey === 'credentials') return { files: [] }
       if (responseKey === 'interactions') {
-        return [{ id: 'interactions-auth-id', disabled: false }]
+        return [
+          {
+            'excluded-models': ['*'],
+            keys: [
+              { id: 'inherited' },
+              { id: 'enabled', 'excluded-models': [] },
+              { id: 'filtered', 'excluded-models': ['gemini-1.*'] },
+            ],
+          },
+        ]
       }
       return { [responseKey]: [] }
     })
@@ -217,9 +226,9 @@ describe('Google Interactions provider Management API integration', () => {
     expect(dashboardSnapshot.providers.find((p) => p.id === 'interactions')).toMatchObject({
       id: 'interactions',
       path: '/config/api-keys/interactions',
-      total: 1,
-      active: 1,
-      disabled: 0,
+      total: 3,
+      active: 2,
+      disabled: 1,
     })
     expect(
       requests.some((request) => request.pathname.endsWith('/config/api-keys/interactions')),
@@ -313,10 +322,13 @@ describe('Google Interactions provider Management API integration', () => {
       },
     ])
 
-    const statusRequest = requests.find((request) =>
-      request.pathname.endsWith('/credentials/status'),
-    )
-    expect(statusRequest?.body).toEqual({ name: 'interactions-auth-id', disabled: true })
+    const writes = requests.filter((request) => request.method === 'PUT')
+    expect(writes).toHaveLength(2)
+    expect(writes[1].pathname).toEndWith('/config/api-keys/interactions')
+    expect(writes[1].body).toMatchObject([
+      { keys: [{ id: 'interactions-auth-id', 'excluded-models': ['*'] }] },
+      { keys: [{ id: 'other-credential-id', weight: 3 }] },
+    ])
   })
 
   test('deletes one credential by key id and drops emptied groups', async () => {

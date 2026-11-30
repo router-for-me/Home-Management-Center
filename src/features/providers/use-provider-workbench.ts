@@ -97,7 +97,16 @@ export function useProviderWorkbench(modelDefinitionChannel?: ProviderModelChann
   })
 
   const invalidate = async () => {
-    await queryClient.invalidateQueries({ queryKey })
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey }),
+      queryClient.invalidateQueries({
+        queryKey: ['management-dashboard-overview', session.baseUrl, connectedAt],
+      }),
+    ])
+  }
+
+  const invalidateOnConflict = async (error: Error) => {
+    if (error instanceof ConfigEditConflict) await invalidate()
   }
 
   const createMutation = useMutation({
@@ -131,9 +140,7 @@ export function useProviderWorkbench(modelDefinitionChannel?: ProviderModelChann
         throw toError(error)
       }
     },
-    onError: async (error) => {
-      if (error instanceof ConfigEditConflict) await invalidate()
-    },
+    onError: invalidateOnConflict,
     onSuccess: invalidate,
   })
 
@@ -162,6 +169,7 @@ export function useProviderWorkbench(modelDefinitionChannel?: ProviderModelChann
         throw toError(error)
       }
     },
+    onError: invalidateOnConflict,
     onSuccess: invalidate,
   })
 

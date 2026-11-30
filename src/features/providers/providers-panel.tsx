@@ -1516,7 +1516,7 @@ export function ProviderFormPanel({
           </CollapsibleContent>
         </Collapsible>
 
-        {descriptor.disabledMode === 'auth-status' ? (
+        {descriptor.disabledMode === 'excluded-models' ? (
           <div className="border-warning/25 bg-warning/8 mt-5 rounded-md border px-3 py-3">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="min-w-0">
@@ -3383,7 +3383,13 @@ export function ProvidersPanel({
       })
       toast.success(t('providersPage.toast.statusUpdated'))
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : String(error))
+      toast.error(
+        error instanceof ConfigEditConflict
+          ? t('configPage.validation.editConflict')
+          : error instanceof Error
+            ? error.message
+            : String(error),
+      )
     }
   }
 

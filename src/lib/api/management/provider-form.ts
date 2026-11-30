@@ -1,4 +1,5 @@
 import { readConnectionPool } from './provider-connection-pool'
+import { isAllModelsRule, readProviderKeyExclusions } from './provider-exclusions'
 import {
   type ProviderApiKeyEntryInput,
   type ProviderCloakInput,
@@ -208,13 +209,9 @@ function readProviderHeaders(raw: UnknownRecord): ProviderHeaderEntryInput[] {
 }
 
 function readExcludedModelsText(raw: UnknownRecord): string {
-  const excludedModels = raw['excluded-models']
-  return Array.isArray(excludedModels)
-    ? excludedModels
-        .filter((item): item is string => typeof item === 'string')
-        .filter((item) => item.trim() !== '*')
-        .join('\n')
-    : ''
+  return readProviderKeyExclusions(raw)
+    .filter((rule) => !isAllModelsRule(rule))
+    .join('\n')
 }
 
 function readProviderCloak(raw: UnknownRecord) {

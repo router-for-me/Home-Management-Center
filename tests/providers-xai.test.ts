@@ -249,10 +249,12 @@ describe('xAI provider Management API integration', () => {
       },
     ])
 
-    const statusRequest = requests.find((request) =>
-      request.pathname.endsWith('/credentials/status'),
-    )
-    expect(statusRequest?.body).toEqual({ name: 'xai-auth-id', disabled: true })
+    const writes = requests.filter((request) => request.method === 'PUT')
+    expect(writes).toHaveLength(2)
+    expect(writes[1].pathname).toEndWith('/config/api-keys/xai')
+    expect(writes[1].body).toMatchObject([
+      { keys: [{ id: 'xai-auth-id', websockets: true, 'excluded-models': ['*'] }] },
+    ])
   })
 
   test('creates xAI entries with the audited native payload', async () => {
