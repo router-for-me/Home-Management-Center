@@ -10,6 +10,7 @@ import {
 
 import { RoutePending } from '@/components/shell/route-pending'
 import { RouteShell } from '@/components/shell/route-shell'
+import { normalizeBillingRouteSearch } from '@/features/billing/billing-model'
 import { normalizeCredentialRouteSearch } from '@/features/credentials/credential-route'
 import { normalizeUpstreamRouteSearch } from '@/features/upstream/upstream-route'
 import { normalizeUsageRouteSearch } from '@/features/usage-observability/usage-route'
@@ -192,6 +193,7 @@ const usersRoute = createRoute({
 const billingRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/admin/billing',
+  validateSearch: normalizeBillingRouteSearch,
   component: BillingWorkbenchPage,
 })
 

@@ -1610,6 +1610,28 @@ export const zhTW = {
       },
     },
     providersPage: {
+      acp: {
+        plugin: 'ACP 外掛',
+        modelCount: '已發布 {{count}} 個模型',
+        modelsFor: '{{provider}} 發布的模型',
+        publicModel: '公開模型 ID',
+        billingModel: '計費模型 ID',
+        rule: '價格規則',
+        priceAction: '定價',
+        priceFor: '為 {{model}} 設定價格',
+        catalogError: '無法讀取 ACP 外掛目錄。',
+        priceError: '無法讀取模型價格規則。',
+        loading: '正在讀取 ACP 外掛目錄…',
+        unpublished: '目前目錄中沒有可定價的 ACP 模型。',
+        status: {
+          direct: '專屬規則',
+          inherited: '符合其他規則',
+          disabled: '僅停用規則',
+          none: '未設定',
+          unavailable: '無法讀取',
+          loading: '讀取中',
+        },
+      },
       vertex: {
         title: 'Vertex 執行選項',
         key: '目前金鑰',

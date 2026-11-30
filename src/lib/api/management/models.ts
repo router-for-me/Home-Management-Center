@@ -5,7 +5,7 @@ type UnknownRecord = Record<string, unknown>
 
 export type ManagementModelScope = 'available' | 'static'
 
-type BillingModelTarget = { provider: string; model: string }
+export type BillingModelTarget = { provider: string; model: string }
 
 export type ModelResource = {
   id: string
@@ -13,6 +13,7 @@ export type ModelResource = {
   name: string | null
   ownedBy: string | null
   type: string | null
+  routeSource: string | null
   providers: string[]
   billingModels: BillingModelTarget[] | null
   channel: string | null
@@ -75,7 +76,7 @@ function readBillingModels(record: UnknownRecord): BillingModelTarget[] | null {
 
   return record.billing_models.flatMap((value) => {
     if (!isRecord(value)) return []
-    const provider = readString(value, ['provider'])?.trim().toLowerCase()
+    const provider = readString(value, ['provider'])?.trim()
     const model = readString(value, ['model'])?.trim()
     return provider && model ? [{ provider, model }] : []
   })
@@ -97,6 +98,7 @@ function normalizeModelResource(
     name,
     ownedBy: readString(record, ['owned_by', 'ownedBy', 'owner']),
     type: readString(record, ['type']),
+    routeSource: readString(record, ['route_source']),
     providers: readStringArray(record, 'providers'),
     billingModels: readBillingModels(record),
     channel: channel ?? readString(record, ['channel', 'provider']),

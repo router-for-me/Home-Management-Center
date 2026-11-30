@@ -20,16 +20,19 @@ function createCandidatesForResource(resource: ModelResource): BillingModelPrice
     resource.billingModels ??
     resource.providers.map((provider) => ({ provider, model: resource.id }))
 
-  return targets.map(({ provider, model }) => ({
-    id: createBillingModelPriceCandidateId(provider, model),
-    provider,
-    model,
-    label: resource.displayName,
-    description: [resource.id, resource.name].filter(Boolean).join(' '),
-    ownedBy: resource.ownedBy,
-    type: resource.type,
-    scopes: [resource.scope],
-  }))
+  return targets.map(({ provider: providerId, model }) => {
+    const provider = providerId.toLowerCase()
+    return {
+      id: createBillingModelPriceCandidateId(provider, model),
+      provider,
+      model,
+      label: resource.displayName,
+      description: [resource.id, resource.name].filter(Boolean).join(' '),
+      ownedBy: resource.ownedBy,
+      type: resource.type,
+      scopes: [resource.scope],
+    }
+  })
 }
 
 export function createModelPriceCandidates(
