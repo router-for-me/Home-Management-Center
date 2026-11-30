@@ -11,6 +11,10 @@ import {
   toManagementApiError,
 } from '@/lib/api/management/client'
 import { fetchModelsSnapshot } from '@/lib/api/management/models'
+import {
+  isAllModelsRule,
+  readProviderKeyExclusions,
+} from '@/lib/api/management/provider-exclusions'
 import type { CapabilityMap, ManagementSessionInput, RuntimeMode } from '@/lib/api/management/types'
 import { type UsageOverview, fetchUsageOverview } from '@/lib/api/management/usage-logs'
 import { type UserResource, fetchUsersSnapshot } from '@/lib/api/management/users'
@@ -203,12 +207,21 @@ function normalizeProviderSummary(
 ): DashboardProviderSummary {
   // v8 `GET /config/api-keys/<provider>` returns the raw group array.
   const records = Array.isArray(responseData) ? responseData.filter(isRecord) : []
-  const disabled = records.filter((record) => readBoolean(record.disabled)).length
+  const states = records.flatMap((group) => {
+    if (descriptor.id === 'openaiCompatibility') return [readBoolean(group.disabled)]
+    if (!Array.isArray(group.keys)) {
+      return [readBoolean(group.disabled) || readProviderKeyExclusions(group).some(isAllModelsRule)]
+    }
+    return group.keys
+      .filter(isRecord)
+      .map((key) => readProviderKeyExclusions(group, key).some(isAllModelsRule))
+  })
+  const disabled = states.filter(Boolean).length
 
   return {
     ...descriptor,
-    total: records.length,
-    active: records.length - disabled,
+    total: states.length,
+    active: states.length - disabled,
     disabled,
   }
 }

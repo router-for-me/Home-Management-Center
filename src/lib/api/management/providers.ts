@@ -9,6 +9,7 @@ import type { ManagementSessionInput, RuntimeMode } from '@/lib/api/management/t
 
 import { ConfigEditConflict, mergeConfigEdits, sameConfigValue } from './config-edit'
 import { type ProviderConnectionPool, withConnectionPool } from './provider-connection-pool'
+import { isAllModelsRule, readProviderKeyExclusions } from './provider-exclusions'
 import {
   createFormState,
   readProviderModels,
@@ -82,7 +83,7 @@ export type ProviderDescriptor = {
   responseKey: string
   supportsName: boolean
   supportsApiKey: boolean
-  disabledMode: 'auth-status' | 'provider-payload'
+  disabledMode: 'excluded-models' | 'provider-payload'
   requiresBaseUrl: boolean
   defaultBaseUrl: string
   modelDefinitionChannel: ProviderModelChannel | null
@@ -274,7 +275,7 @@ const providerDescriptors: ProviderDescriptor[] = [
     responseKey: 'gemini',
     supportsName: false,
     supportsApiKey: true,
-    disabledMode: 'auth-status',
+    disabledMode: 'excluded-models',
     requiresBaseUrl: false,
     defaultBaseUrl: '',
     modelDefinitionChannel: 'gemini',
@@ -290,7 +291,7 @@ const providerDescriptors: ProviderDescriptor[] = [
     responseKey: 'interactions',
     supportsName: false,
     supportsApiKey: true,
-    disabledMode: 'auth-status',
+    disabledMode: 'excluded-models',
     requiresBaseUrl: false,
     defaultBaseUrl: '',
     modelDefinitionChannel: 'gemini-interactions',
@@ -306,7 +307,7 @@ const providerDescriptors: ProviderDescriptor[] = [
     responseKey: 'claude',
     supportsName: false,
     supportsApiKey: true,
-    disabledMode: 'auth-status',
+    disabledMode: 'excluded-models',
     requiresBaseUrl: false,
     defaultBaseUrl: '',
     modelDefinitionChannel: 'claude',
@@ -322,7 +323,7 @@ const providerDescriptors: ProviderDescriptor[] = [
     responseKey: 'codex',
     supportsName: false,
     supportsApiKey: true,
-    disabledMode: 'auth-status',
+    disabledMode: 'excluded-models',
     requiresBaseUrl: true,
     defaultBaseUrl: '',
     modelDefinitionChannel: 'codex',
@@ -338,7 +339,7 @@ const providerDescriptors: ProviderDescriptor[] = [
     responseKey: 'xai',
     supportsName: false,
     supportsApiKey: true,
-    disabledMode: 'auth-status',
+    disabledMode: 'excluded-models',
     requiresBaseUrl: true,
     defaultBaseUrl: 'https://api.x.ai/v1',
     modelDefinitionChannel: 'xai',
@@ -354,7 +355,7 @@ const providerDescriptors: ProviderDescriptor[] = [
     responseKey: 'meta',
     supportsName: false,
     supportsApiKey: true,
-    disabledMode: 'auth-status',
+    disabledMode: 'excluded-models',
     requiresBaseUrl: false,
     defaultBaseUrl: 'https://api.meta.ai/v1',
     modelDefinitionChannel: 'meta',
@@ -370,7 +371,7 @@ const providerDescriptors: ProviderDescriptor[] = [
     responseKey: 'vertex',
     supportsName: false,
     supportsApiKey: true,
-    disabledMode: 'auth-status',
+    disabledMode: 'excluded-models',
     requiresBaseUrl: false,
     defaultBaseUrl: '',
     modelDefinitionChannel: 'vertex',
@@ -435,10 +436,6 @@ function readStringArray(record: UnknownRecord, key: string): string[] {
 
 function readBoolean(record: UnknownRecord, key: string): boolean {
   return record[key] === true
-}
-
-function hasDisableAllModelsRule(record: UnknownRecord) {
-  return readStringArray(record, 'excluded-models').some((item) => item.trim() === '*')
 }
 
 function countArray(record: UnknownRecord, key: string): number {
@@ -568,6 +565,7 @@ function normalizeNativeKeyResource(
   const name = readString(record, 'name')
   const id =
     readString(key, 'id') ?? readString(key, 'uuid') ?? authIndex ?? `${descriptor.id}-${index + 1}`
+  const exclusions = readProviderKeyExclusions(group, key)
 
   return {
     id: `${descriptor.id}:${id}`,
@@ -580,7 +578,7 @@ function normalizeNativeKeyResource(
     baseUrl: readString(group, 'base-url'),
     proxyUrl: readString(record, 'proxy-url'),
     prefix: readString(record, 'prefix'),
-    disabled: readBoolean(record, 'disabled') || hasDisableAllModelsRule(record),
+    disabled: exclusions.some(isAllModelsRule),
     disableCooling: readBoolean(record, 'disable-cooling'),
     disableCoolingOverride:
       typeof record['disable-cooling'] === 'boolean' ? record['disable-cooling'] : null,
@@ -592,7 +590,7 @@ function normalizeNativeKeyResource(
       readNonNegativeInteger(record, 'request_retry'),
     modelCount: countArray(record, 'models'),
     headerCount: countRecordKeys(record, 'headers'),
-    excludedModelCount: countArray(record, 'excluded-models'),
+    excludedModelCount: exclusions.filter((rule) => !isAllModelsRule(rule)).length,
     apiKeyEntryCount: readGroupKeys(group).length,
     selector: createNativeKeySelector(key, group, index),
     source: { group, key },
@@ -1630,8 +1628,7 @@ function replaceNativeCredential(
     if (sameConfigValue(before[field], after[field])) continue
     if (
       field === 'excluded-models' &&
-      Array.isArray(resource.raw[field]) &&
-      resource.raw[field].includes('*')
+      readProviderKeyExclusions(resource.raw).some(isAllModelsRule)
     ) {
       after[field] = [...new Set(['*', ...(after[field] as string[])])]
       groupAfter[field] = after[field]
@@ -2095,16 +2092,29 @@ export async function updateProviderStatus(
 ) {
   const descriptor = providerDescriptors.find((item) => item.id === resource.providerId)
   if (!descriptor) throw new Error(`Unknown provider: ${resource.providerId}`)
-  if (descriptor.disabledMode !== 'auth-status') {
+  if (descriptor.disabledMode !== 'excluded-models') {
     throw new Error(`Provider status is managed through ${descriptor.path}`)
   }
 
-  const authId = getProviderBindingAuthId(resource)
-  if (!authId) throw new Error('Missing provider auth identifier')
-
   const client = createManagementClient(session)
-  await client.patch('/credentials/status', {
-    name: authId,
-    disabled,
-  })
+  const family = await fetchProviderFamily(client, descriptor)
+  const location = locateNativeCredential(family, resource)
+  if (!location) throw new ConfigEditConflict('Provider credential not found')
+
+  const group = family[location.groupIndex]
+  const keys = readGroupKeys(group)
+  const key = keys[location.keyIndex]
+  const rules = readProviderKeyExclusions(group, key)
+  if (rules.some(isAllModelsRule) === disabled) return
+
+  const nextRules = disabled ? [...rules, '*'] : rules.filter((rule) => !isAllModelsRule(rule))
+  const nextKey: UnknownRecord = { ...key, 'excluded-models': nextRules }
+  // Resume inheritance when the group already has the desired rules. An enabled
+  // key under a disabled group needs an explicit list, even when it is empty.
+  if (!disabled && sameConfigValue(nextRules, readProviderKeyExclusions(group))) {
+    delete nextKey['excluded-models']
+  }
+  keys[location.keyIndex] = nextKey
+  family[location.groupIndex] = { ...group, keys }
+  await client.put(descriptor.path, family)
 }

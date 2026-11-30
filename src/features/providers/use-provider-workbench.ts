@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
+import { fetchAcpProviderCatalog } from '@/lib/api/management/acp-providers'
 import { toManagementApiError } from '@/lib/api/management/client'
 import { ConfigEditConflict } from '@/lib/api/management/config-edit'
 import {
@@ -46,7 +47,7 @@ function toError(error: unknown) {
   return new Error(apiError.message, { cause: error })
 }
 
-export function useProviderWorkbench(modelDefinitionChannel?: ProviderModelChannel) {
+export function useProviderWorkbench(modelDefinitionChannel?: ProviderModelChannel, active = true) {
   const queryClient = useQueryClient()
   const { session, connected, checking, connectedAt } = useManagementSession()
   const runtimeMode = useCapabilityStore((state) => state.runtimeMode)
@@ -85,8 +86,27 @@ export function useProviderWorkbench(modelDefinitionChannel?: ProviderModelChann
     },
   })
 
+  const home = runtimeMode === 'home-standalone' || runtimeMode === 'home-cluster'
+  const acpCatalog = useQuery({
+    queryKey: [...queryKey, 'acp'],
+    enabled: active && home && connected && Boolean(session.managementKey),
+    retry: false,
+    staleTime: 0,
+    refetchInterval: (query) => (query.state.data?.hasEnabledPlugins ? 30_000 : false),
+    queryFn: () => fetchAcpProviderCatalog(session),
+  })
+
   const invalidate = async () => {
-    await queryClient.invalidateQueries({ queryKey })
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey }),
+      queryClient.invalidateQueries({
+        queryKey: ['management-dashboard-overview', session.baseUrl, connectedAt],
+      }),
+    ])
+  }
+
+  const invalidateOnConflict = async (error: Error) => {
+    if (error instanceof ConfigEditConflict) await invalidate()
   }
 
   const createMutation = useMutation({
@@ -120,9 +140,7 @@ export function useProviderWorkbench(modelDefinitionChannel?: ProviderModelChann
         throw toError(error)
       }
     },
-    onError: async (error) => {
-      if (error instanceof ConfigEditConflict) await invalidate()
-    },
+    onError: invalidateOnConflict,
     onSuccess: invalidate,
   })
 
@@ -151,6 +169,7 @@ export function useProviderWorkbench(modelDefinitionChannel?: ProviderModelChann
         throw toError(error)
       }
     },
+    onError: invalidateOnConflict,
     onSuccess: invalidate,
   })
 
@@ -175,6 +194,7 @@ export function useProviderWorkbench(modelDefinitionChannel?: ProviderModelChann
   })
 
   return {
+    acpCatalog: home ? acpCatalog : null,
     connected,
     checking,
     modelDefinitionChannels: getProviderModelDefinitionChannels(runtimeMode),

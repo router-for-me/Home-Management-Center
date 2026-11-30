@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react'
 
 import type { TFunction } from 'i18next'
 import {
@@ -65,10 +65,12 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Textarea } from '@/components/ui/textarea'
 import { isValidProxyUrl } from '@/features/credentials/credential-detail-drawer'
+import { AcpProviderModels } from '@/features/providers/acp-provider-models'
 import { ProviderConnectionPoolEditor } from '@/features/providers/provider-connection-pool-editor'
 import { useProviderWorkbench } from '@/features/providers/use-provider-workbench'
 import { VertexExecutionFields } from '@/features/providers/vertex-execution-fields'
 import type { UpstreamProvidersStats } from '@/features/upstream/summary-cards'
+import type { AcpProviderGroup } from '@/lib/api/management/acp-providers'
 import { ConfigEditConflict } from '@/lib/api/management/config-edit'
 import { MAX_CREDENTIAL_WEIGHT } from '@/lib/api/management/credentials'
 import { connectionPoolIssues } from '@/lib/api/management/provider-connection-pool'
@@ -102,6 +104,7 @@ import { useConsoleUiStore } from '@/stores/ui-store'
 export { createFormState } from '@/lib/api/management/provider-form'
 
 type PanelMode = 'detail' | 'create' | 'edit'
+type ProviderSelection = ProviderId | `acp:${string}`
 
 type TestModelOption = {
   value: string
@@ -479,14 +482,39 @@ function ProviderErrorState({
 
 function ProviderCategoryList({
   groups,
+  acpGroups,
+  catalogNotice,
   activeProviderId,
   onSelectProvider,
 }: {
   groups: ProviderGroup[]
-  activeProviderId: ProviderId
-  onSelectProvider: (providerId: ProviderId) => void
+  acpGroups: AcpProviderGroup[]
+  catalogNotice?: ReactNode
+  activeProviderId: ProviderSelection
+  onSelectProvider: (providerId: ProviderSelection) => void
 }) {
   const { t } = useTranslation()
+  const entries = [
+    ...groups.map((group) => ({
+      key: group.id,
+      id: group.id,
+      name: t(`providersPage.providerNames.${group.id}`),
+      count: group.resources.length,
+      issue: group.issue,
+      description: t('providersPage.categories.activeCount', {
+        active: group.resources.filter((resource) => !resource.disabled).length,
+        total: group.resources.length,
+      }),
+    })),
+    ...acpGroups.map((group) => ({
+      key: `acp:${group.id}` as const,
+      id: group.id,
+      name: group.id,
+      count: group.models.length,
+      issue: null,
+      description: t('providersPage.acp.plugin'),
+    })),
+  ]
 
   return (
     <aside className="bg-card min-w-0 rounded-lg border p-3 shadow-sm">
@@ -494,13 +522,13 @@ function ProviderCategoryList({
         {t('providersPage.categories.title')}
       </p>
       <div className="grid gap-1">
-        {groups.map((group) => {
-          const active = group.id === activeProviderId
-          const activeCount = group.resources.filter((resource) => !resource.disabled).length
+        {entries.map((group) => {
+          const active = group.key === activeProviderId
 
           return (
             <Button
-              key={group.id}
+              key={group.key}
+              aria-pressed={active}
               type="button"
               variant="ghost"
               className={cn(
@@ -509,19 +537,16 @@ function ProviderCategoryList({
                   ? 'border-primary/30 bg-primary/10 text-primary'
                   : 'hover:border-border hover:bg-accent border-transparent',
               )}
-              onClick={() => onSelectProvider(group.id)}
+              onClick={() => onSelectProvider(group.key)}
             >
               <div className="flex min-w-0 items-center gap-2.5">
                 <ProviderLogo providerId={group.id} />
                 <span className="min-w-0">
-                  <span className="block truncate text-sm font-medium">
-                    {t(`providersPage.providerNames.${group.id}`)}
+                  <span className="block truncate text-sm font-medium" title={group.name}>
+                    {group.name}
                   </span>
                   <span className="text-muted-foreground mt-0.5 block text-xs">
-                    {t('providersPage.categories.activeCount', {
-                      active: activeCount,
-                      total: group.resources.length,
-                    })}
+                    {group.description}
                   </span>
                 </span>
               </div>
@@ -532,13 +557,14 @@ function ProviderCategoryList({
                 />
               ) : (
                 <span className="bg-background text-muted-foreground rounded-md border px-2 py-1 text-xs">
-                  {group.resources.length}
+                  {group.count}
                 </span>
               )}
             </Button>
           )
         })}
       </div>
+      {catalogNotice}
     </aside>
   )
 }
@@ -1490,7 +1516,7 @@ export function ProviderFormPanel({
           </CollapsibleContent>
         </Collapsible>
 
-        {descriptor.disabledMode === 'auth-status' ? (
+        {descriptor.disabledMode === 'excluded-models' ? (
           <div className="border-warning/25 bg-warning/8 mt-5 rounded-md border px-3 py-3">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="min-w-0">
@@ -3199,11 +3225,13 @@ const EMPTY_PROVIDER_GROUPS: ProviderGroup[] = []
 
 export function ProvidersPanel({
   onStatsChange,
+  active = true,
 }: {
   onStatsChange?: (stats: UpstreamProvidersStats) => void
+  active?: boolean
 } = {}) {
   const { t } = useTranslation()
-  const [activeProviderId, setActiveProviderId] = useState<ProviderId>('gemini')
+  const [activeProviderId, setActiveProviderId] = useState<ProviderSelection>('gemini')
   const [selectedResourceId, setSelectedResourceId] = useState<string | null>(null)
   const [editingResource, setEditingResource] = useState<ProviderResource | null>(null)
   const [panelMode, setPanelMode] = useState<PanelMode>('detail')
@@ -3213,9 +3241,12 @@ export function ProvidersPanel({
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
   const [modelCatalogChannel, setModelCatalogChannel] = useState<ProviderModelChannel>('gemini')
   const [modelCatalogFilter, setModelCatalogFilter] = useState('')
-  const workbench = useProviderWorkbench(modelCatalogChannel)
+  const workbench = useProviderWorkbench(modelCatalogChannel, active)
 
   const groups = workbench.snapshot?.groups ?? EMPTY_PROVIDER_GROUPS
+  const acpCatalog = workbench.acpCatalog
+  const acpGroups = acpCatalog?.isSuccess ? acpCatalog.data.groups : []
+  const activeAcp = acpGroups.find((group) => activeProviderId === `acp:${group.id}`)
   const activeGroup = groups.find((group) => group.id === activeProviderId) ?? groups[0]
   const activeResources = useMemo(() => {
     if (!activeGroup) return []
@@ -3272,7 +3303,7 @@ export function ProvidersPanel({
     return <ProviderErrorState errorMessage={workbench.errorMessage} onRetry={workbench.refetch} />
   }
 
-  const handleSelectProvider = (providerId: ProviderId) => {
+  const handleSelectProvider = (providerId: ProviderSelection) => {
     setActiveProviderId(providerId)
     setSelectedResourceId(null)
     setPanelMode('detail')
@@ -3352,7 +3383,13 @@ export function ProvidersPanel({
       })
       toast.success(t('providersPage.toast.statusUpdated'))
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : String(error))
+      toast.error(
+        error instanceof ConfigEditConflict
+          ? t('configPage.validation.editConflict')
+          : error instanceof Error
+            ? error.message
+            : String(error),
+      )
     }
   }
 
@@ -3371,86 +3408,118 @@ export function ProvidersPanel({
       <div className="grid gap-4 xl:grid-cols-[240px_minmax(0,1fr)]">
         <ProviderCategoryList
           groups={groups}
-          activeProviderId={activeGroup.id}
+          acpGroups={acpGroups}
+          catalogNotice={
+            acpCatalog?.isError ? (
+              <div role="alert" className="mt-3 grid justify-items-start gap-2 border-t px-2 pt-3">
+                <p className="text-destructive text-meta">{t('providersPage.acp.catalogError')}</p>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={acpCatalog.isFetching}
+                  onClick={() => void acpCatalog.refetch()}
+                >
+                  <RefreshCw />
+                  {t('providersPage.error.retry')}
+                </Button>
+              </div>
+            ) : acpCatalog?.isLoading ||
+              (acpCatalog?.data?.hasEnabledPlugins && acpGroups.length === 0) ? (
+              <p role="status" className="text-muted-foreground text-meta mt-3 border-t px-2 pt-3">
+                {t(
+                  acpCatalog.isLoading
+                    ? 'providersPage.acp.loading'
+                    : 'providersPage.acp.unpublished',
+                )}
+              </p>
+            ) : null
+          }
+          activeProviderId={activeAcp ? activeProviderId : activeGroup.id}
           onSelectProvider={handleSelectProvider}
         />
 
-        <TableSurface className="min-w-0">
-          <TableSurfaceHeader
-            title={
-              <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                <ProviderLogo providerId={activeGroup.id} size="sm" />
-                {t(`providersPage.providerNames.${activeGroup.id}`)}
-                <span className="text-muted-foreground font-mono text-xs font-normal">
-                  {activeGroup.path}
+        {activeAcp ? (
+          <AcpProviderModels key={activeAcp.id} group={activeAcp} active={active} />
+        ) : (
+          <TableSurface className="min-w-0">
+            <TableSurfaceHeader
+              title={
+                <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <ProviderLogo providerId={activeGroup.id} size="sm" />
+                  {t(`providersPage.providerNames.${activeGroup.id}`)}
+                  <span className="text-muted-foreground font-mono text-xs font-normal">
+                    {activeGroup.path}
+                  </span>
                 </span>
-              </span>
-            }
-            actions={
-              <>
-                <div className="relative min-w-0 md:w-72">
-                  <Search
-                    className="text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2"
-                    aria-hidden="true"
-                  />
-                  <Input
+              }
+              actions={
+                <>
+                  <div className="relative min-w-0 md:w-72">
+                    <Search
+                      className="text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2"
+                      aria-hidden="true"
+                    />
+                    <Input
+                      size="md"
+                      className="pl-9"
+                      value={filter}
+                      onChange={(event) => setFilter(event.target.value)}
+                      placeholder={t('providersPage.table.filterPlaceholder')}
+                    />
+                  </div>
+                  <Button
                     size="md"
-                    className="pl-9"
-                    value={filter}
-                    onChange={(event) => setFilter(event.target.value)}
-                    placeholder={t('providersPage.table.filterPlaceholder')}
-                  />
-                </div>
-                <Button
-                  size="md"
-                  disabled={activeGroup.issue?.kind === 'unsupported'}
-                  onClick={openCreatePanel}
-                >
-                  <Plus className="size-4" aria-hidden="true" />
-                  {t('providersPage.actions.new')}
-                </Button>
-              </>
-            }
-            actionsClassName="w-full md:w-auto"
-          />
-
-          {activeGroup.issue ? (
-            <div className="border-warning/35 bg-warning/12 mx-4 mt-4 rounded-md border px-3 py-2.5 text-sm">
-              <p className="text-warning-foreground dark:text-warning font-medium">
-                {t(
-                  activeGroup.issue.kind === 'unsupported'
-                    ? 'providersPage.table.providerUnsupported'
-                    : 'providersPage.table.providerIssue',
-                )}
-                {activeGroup.issue.status ? ` · ${activeGroup.issue.status}` : ''}
-              </p>
-              <p className="text-muted-foreground mt-1 text-xs leading-5 break-words">
-                {activeGroup.issue.message}
-              </p>
-            </div>
-          ) : null}
-
-          <TableSurfaceContent>
-            <ProviderResourceTable
-              resources={activeResources}
-              unsupported={activeGroup.issue?.kind === 'unsupported'}
-              selectedResourceId={selectedResourceId}
-              onCreateResource={openCreatePanel}
-              onDeleteResource={openDeleteDialog}
-              onEditResource={openEditPanel}
-              onViewResource={openDetailPanel}
+                    disabled={activeGroup.issue?.kind === 'unsupported'}
+                    onClick={openCreatePanel}
+                  >
+                    <Plus className="size-4" aria-hidden="true" />
+                    {t('providersPage.actions.new')}
+                  </Button>
+                </>
+              }
+              actionsClassName="w-full md:w-auto"
             />
-          </TableSurfaceContent>
-        </TableSurface>
+
+            {activeGroup.issue ? (
+              <div className="border-warning/35 bg-warning/12 mx-4 mt-4 rounded-md border px-3 py-2.5 text-sm">
+                <p className="text-warning-foreground dark:text-warning font-medium">
+                  {t(
+                    activeGroup.issue.kind === 'unsupported'
+                      ? 'providersPage.table.providerUnsupported'
+                      : 'providersPage.table.providerIssue',
+                  )}
+                  {activeGroup.issue.status ? ` · ${activeGroup.issue.status}` : ''}
+                </p>
+                <p className="text-muted-foreground mt-1 text-xs leading-5 break-words">
+                  {activeGroup.issue.message}
+                </p>
+              </div>
+            ) : null}
+
+            <TableSurfaceContent>
+              <ProviderResourceTable
+                resources={activeResources}
+                unsupported={activeGroup.issue?.kind === 'unsupported'}
+                selectedResourceId={selectedResourceId}
+                onCreateResource={openCreatePanel}
+                onDeleteResource={openDeleteDialog}
+                onEditResource={openEditPanel}
+                onViewResource={openDetailPanel}
+              />
+            </TableSurfaceContent>
+          </TableSurface>
+        )}
       </div>
 
-      <ProviderModelCatalogSummary
-        fetchedAt={currentModelCatalog?.fetchedAt ?? null}
-        modelCount={currentModelCatalog?.models.length ?? 0}
-        loading={workbench.isFetchingModelDefinitions}
-        errorMessage={workbench.modelDefinitionsErrorMessage}
-        onOpen={openModelCatalog}
-      />
+      {!activeAcp && (
+        <ProviderModelCatalogSummary
+          fetchedAt={currentModelCatalog?.fetchedAt ?? null}
+          modelCount={currentModelCatalog?.models.length ?? 0}
+          loading={workbench.isFetchingModelDefinitions}
+          errorMessage={workbench.modelDefinitionsErrorMessage}
+          onOpen={openModelCatalog}
+        />
+      )}
 
       <Sheet
         open={resourcePanelOpen}

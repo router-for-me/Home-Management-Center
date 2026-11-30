@@ -11,7 +11,7 @@ type AppProvidersProps = {
   children: ReactNode
 }
 
-function BaseAppProviders({ children }: AppProvidersProps) {
+export function AppProviders({ children }: AppProvidersProps) {
   return (
     <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
       {/*
@@ -30,38 +30,28 @@ function BaseAppProviders({ children }: AppProvidersProps) {
 
 export function BridgeAppProviders({ children }: AppProvidersProps) {
   return (
-    <BaseAppProviders>
+    <AppProviders>
       <ManagementSessionBootstrap />
       <UserSessionBootstrap />
       {children}
-    </BaseAppProviders>
+    </AppProviders>
   )
 }
 
 export function ManagementAppProviders({ children }: AppProvidersProps) {
   return (
-    <BaseAppProviders>
+    <AppProviders>
       <ManagementSessionBootstrap />
       {children}
-    </BaseAppProviders>
+    </AppProviders>
   )
 }
 
 export function UserAppProviders({ children }: AppProvidersProps) {
   return (
-    <BaseAppProviders>
+    <AppProviders>
       <UserSessionBootstrap />
       {children}
-    </BaseAppProviders>
-  )
-}
-
-export function AppProviders({ children }: AppProvidersProps) {
-  return (
-    <BaseAppProviders>
-      <ManagementSessionBootstrap />
-      <UserSessionBootstrap />
-      {children}
-    </BaseAppProviders>
+    </AppProviders>
   )
 }

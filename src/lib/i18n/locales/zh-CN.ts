@@ -1608,6 +1608,28 @@ export const zhCN = {
       },
     },
     providersPage: {
+      acp: {
+        plugin: 'ACP 插件',
+        modelCount: '已发布 {{count}} 个模型',
+        modelsFor: '{{provider}} 发布的模型',
+        publicModel: '公开模型 ID',
+        billingModel: '计费模型 ID',
+        rule: '价格规则',
+        priceAction: '定价',
+        priceFor: '为 {{model}} 设置价格',
+        catalogError: '无法读取 ACP 插件目录。',
+        priceError: '无法读取模型价格规则。',
+        loading: '正在读取 ACP 插件目录…',
+        unpublished: '当前目录中没有可定价的 ACP 模型。',
+        status: {
+          direct: '专属规则',
+          inherited: '匹配其他规则',
+          disabled: '仅停用规则',
+          none: '未配置',
+          unavailable: '无法读取',
+          loading: '读取中',
+        },
+      },
       vertex: {
         title: 'Vertex 执行选项',
         key: '当前密钥',

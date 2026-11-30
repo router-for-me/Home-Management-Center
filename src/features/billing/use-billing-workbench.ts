@@ -3,6 +3,7 @@ import { useMemo } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import type { BillingTab } from '@/features/billing/billing-model'
+import { useModelPriceRules } from '@/features/billing/use-model-price-rules'
 import {
   createModelPrice,
   deleteModelPrice,
@@ -11,7 +12,6 @@ import {
   fetchBillingSettings,
   fetchBillingTierDiagnostics,
   fetchChargeRecords,
-  fetchModelPrices,
   toBillingApiError,
   updateBillingSettings,
   updateModelPrice,
@@ -115,7 +115,6 @@ export function useBillingWorkbench(
   const overviewQueryKey = ['billing', 'overview', ...queryScope]
   const chargesQueryKey = ['billing', 'charges', ...queryScope, chargePagination]
   const balanceRecordsQueryKey = ['billing', 'balanceRecords', ...queryScope, balancePagination]
-  const modelPricesQueryKey = ['billing', 'modelPrices', session.baseUrl, connectedAt]
   const modelPriceCandidatesQueryKey = [
     'billing',
     'modelPriceCandidates',
@@ -163,18 +162,7 @@ export function useBillingWorkbench(
     },
   })
 
-  const modelPricesQuery = useQuery({
-    queryKey: modelPricesQueryKey,
-    enabled: ready && activeTab === 'modelPrices',
-    retry: false,
-    queryFn: async () => {
-      try {
-        return await fetchModelPrices(session, { provider: '', model: '' })
-      } catch (error) {
-        throw toBillingApiError(error)
-      }
-    },
-  })
+  const modelPricesQuery = useModelPriceRules(ready && activeTab === 'modelPrices')
 
   const billingTierDiagnosticsQuery = useQuery({
     queryKey: ['billing', 'settingsDiagnostics', session.baseUrl, connectedAt],
@@ -346,6 +334,7 @@ export function useBillingWorkbench(
         ? toError(balanceRecordsQuery.error).message
         : null,
     modelPrices: modelPricesQuery.data?.items ?? [],
+    modelPricesReady: modelPricesQuery.isSuccess,
     modelPriceSchemaVersion: modelPricesQuery.data?.schemaVersion ?? null,
     modelPricesLoading: modelPricesQuery.isLoading,
     modelPricesFetching: modelPricesQuery.isFetching,
