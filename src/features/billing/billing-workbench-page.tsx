@@ -8,6 +8,8 @@ import {
   useState,
 } from 'react'
 
+import { useNavigate, useSearch } from '@tanstack/react-router'
+
 import {
   AlertTriangle,
   BarChart3,
@@ -117,6 +119,7 @@ import type {
   ModelPriceInput,
   ModelPriceSource,
 } from '@/lib/api/management/billing-types'
+import type { BillingModelTarget } from '@/lib/api/management/models'
 import type { UserResource } from '@/lib/api/management/users'
 import {
   formatCreditAmount,
@@ -127,6 +130,7 @@ import {
 } from '@/lib/billing/amount-format'
 import { hasSeparateCacheWriteRate } from '@/lib/billing/cache-write-pricing'
 import { createBillingModelPriceCandidateId } from '@/lib/billing/model-price-candidates'
+import { isTargetPriceRule } from '@/lib/billing/model-price-coverage'
 import type {
   ModelPriceImportApplyItem,
   ModelPriceImportApplyResult,
@@ -233,10 +237,13 @@ function toModelPriceInput(
   }
 }
 
-function createModelPriceDraft(resource: ModelPrice | null): ModelPriceDraft {
+function createModelPriceDraft(
+  resource: ModelPrice | null,
+  target?: BillingModelTarget,
+): ModelPriceDraft {
   return {
-    provider: resource?.provider ?? '',
-    model: resource?.model ?? '',
+    provider: resource?.provider ?? target?.provider ?? '',
+    model: resource?.model ?? target?.model ?? '',
     serviceTier: resource?.serviceTier ?? '*',
     minInputTokens: String(resource?.minInputTokens ?? 0),
     inputPricePerMillion: String(resource?.inputPricePerMillion ?? 0),
@@ -2075,6 +2082,7 @@ function createCurrentModelPriceCandidate(
 
 function ModelPriceSheet({
   mode,
+  target,
   candidates,
   candidatesLoading,
   candidatesFetching,
@@ -2089,6 +2097,7 @@ function ModelPriceSheet({
   onSubmitted,
 }: {
   mode: { type: 'create' } | { type: 'edit'; resource: ModelPrice }
+  target?: BillingModelTarget
   candidates: BillingModelPriceCandidate[]
   candidatesLoading: boolean
   candidatesFetching: boolean
@@ -2105,7 +2114,7 @@ function ModelPriceSheet({
   const { t } = useTranslation()
   const resource = mode.type === 'edit' ? mode.resource : null
   const supportsRuleScopes = (schemaVersion ?? 0) >= 2
-  const [input, setInput] = useState<ModelPriceDraft>(() => createModelPriceDraft(resource))
+  const [input, setInput] = useState<ModelPriceDraft>(() => createModelPriceDraft(resource, target))
   const [contextPreset, setContextPreset] = useState<'base' | 'over272K' | 'custom'>(() =>
     resource?.minInputTokens === 272001
       ? 'over272K'
@@ -2144,14 +2153,14 @@ function ModelPriceSheet({
         candidate.provider === input.provider.trim() && candidate.model === input.model.trim(),
     ) ?? currentCandidate
   const selectedCandidates = useMemo(() => {
-    if (mode.type === 'edit') return selectedCandidate ? [selectedCandidate] : []
+    if (target || mode.type === 'edit') return selectedCandidate ? [selectedCandidate] : []
 
     return candidateOptions.filter((candidate) =>
       selectedCandidateKeys.has(
         createModelPriceCandidateValue(candidate.provider, candidate.model),
       ),
     )
-  }, [candidateOptions, mode.type, selectedCandidate, selectedCandidateKeys])
+  }, [candidateOptions, mode.type, selectedCandidate, selectedCandidateKeys, target])
   const hasSelectedTargets =
     mode.type === 'create' ? selectedCandidates.length > 0 : Boolean(selectedCandidate)
   const representativeCandidate =
@@ -2176,7 +2185,7 @@ function ModelPriceSheet({
   }, [candidateOptions, modelSearch])
 
   useEffect(() => {
-    setInput(createModelPriceDraft(resource))
+    setInput(createModelPriceDraft(resource, target))
     setContextPreset(
       resource?.minInputTokens === 272001
         ? 'over272K'
@@ -2190,7 +2199,7 @@ function ModelPriceSheet({
     setError(null)
     setFieldErrors({})
     setModelSearch('')
-  }, [resource])
+  }, [resource, target])
 
   const setNumber = (key: ModelPriceNumberField, value: string) => {
     setInput((current) => ({ ...current, [key]: value }))
@@ -2284,7 +2293,7 @@ function ModelPriceSheet({
       onSubmit={(event) => void handleSubmit(event)}
     >
       <CompactDrawerFormBody>
-        {mode.type === 'create' ? (
+        {mode.type === 'create' && !target ? (
           <div className="border-info/30 bg-info/10 text-info rounded-md border px-3 py-2 text-xs leading-5">
             <div className="flex items-start gap-2">
               <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
@@ -2292,145 +2301,152 @@ function ModelPriceSheet({
             </div>
           </div>
         ) : null}
-        <section className="grid gap-2">
-          <CompactField label={t('billingPage.prices.form.modelSelect')} error={fieldErrors.model}>
-            <div className="grid gap-2">
-              <div className="relative">
-                <Search
-                  className="text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2"
-                  aria-hidden="true"
-                />
-                <Input
-                  value={modelSearch}
-                  className="pl-9"
-                  placeholder={t('billingPage.prices.form.modelSearchPlaceholder')}
-                  disabled={mutating || (candidatesLoading && candidateOptions.length === 0)}
-                  onChange={(event) => setModelSearch(event.target.value)}
-                />
-              </div>
-              <div className="bg-muted/20 rounded-md border p-1.5">
-                <div
-                  className="grid max-h-72 gap-1 overflow-y-auto pr-1"
-                  role="listbox"
-                  aria-label={t('billingPage.prices.form.modelSelect')}
-                >
-                  {filteredCandidates.length > 0 ? (
-                    filteredCandidates.map((candidate) => {
-                      const candidateKey = createModelPriceCandidateValue(
-                        candidate.provider,
-                        candidate.model,
-                      )
-                      const selected =
-                        mode.type === 'create'
-                          ? selectedCandidateKeys.has(candidateKey)
-                          : candidate.provider === input.provider.trim() &&
-                            candidate.model === input.model.trim()
+        {!target && (
+          <section className="grid gap-2">
+            <CompactField
+              label={t('billingPage.prices.form.modelSelect')}
+              error={fieldErrors.model}
+            >
+              <div className="grid gap-2">
+                <div className="relative">
+                  <Search
+                    className="text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2"
+                    aria-hidden="true"
+                  />
+                  <Input
+                    value={modelSearch}
+                    className="pl-9"
+                    placeholder={t('billingPage.prices.form.modelSearchPlaceholder')}
+                    disabled={mutating || (candidatesLoading && candidateOptions.length === 0)}
+                    onChange={(event) => setModelSearch(event.target.value)}
+                  />
+                </div>
+                <div className="bg-muted/20 rounded-md border p-1.5">
+                  <div
+                    className="grid max-h-72 gap-1 overflow-y-auto pr-1"
+                    role="listbox"
+                    aria-label={t('billingPage.prices.form.modelSelect')}
+                  >
+                    {filteredCandidates.length > 0 ? (
+                      filteredCandidates.map((candidate) => {
+                        const candidateKey = createModelPriceCandidateValue(
+                          candidate.provider,
+                          candidate.model,
+                        )
+                        const selected =
+                          mode.type === 'create'
+                            ? selectedCandidateKeys.has(candidateKey)
+                            : candidate.provider === input.provider.trim() &&
+                              candidate.model === input.model.trim()
 
-                      return (
-                        <button
-                          key={candidateKey}
-                          type="button"
-                          role="option"
-                          aria-label={`${candidate.label}, ${candidate.model}, ${candidate.provider}`}
-                          aria-selected={selected}
-                          disabled={mutating}
-                          className={cn(
-                            'hover:bg-accent focus-visible:ring-ring/50 grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 rounded-md border px-3 py-2.5 text-left text-sm transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60',
-                            selected
-                              ? 'border-primary/45 bg-primary/10'
-                              : 'bg-card border-transparent',
-                          )}
-                          onClick={() => {
-                            if (mode.type === 'create') {
-                              setSelectedCandidateKeys((current) => {
-                                const next = new Set(current)
-                                if (next.has(candidateKey)) {
-                                  next.delete(candidateKey)
-                                } else {
-                                  next.add(candidateKey)
-                                }
-                                return next
-                              })
-                            } else {
-                              setInput((current) => ({
+                        return (
+                          <button
+                            key={candidateKey}
+                            type="button"
+                            role="option"
+                            aria-label={`${candidate.label}, ${candidate.model}, ${candidate.provider}`}
+                            aria-selected={selected}
+                            disabled={mutating}
+                            className={cn(
+                              'hover:bg-accent focus-visible:ring-ring/50 grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 rounded-md border px-3 py-2.5 text-left text-sm transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60',
+                              selected
+                                ? 'border-primary/45 bg-primary/10'
+                                : 'bg-card border-transparent',
+                            )}
+                            onClick={() => {
+                              if (mode.type === 'create') {
+                                setSelectedCandidateKeys((current) => {
+                                  const next = new Set(current)
+                                  if (next.has(candidateKey)) {
+                                    next.delete(candidateKey)
+                                  } else {
+                                    next.add(candidateKey)
+                                  }
+                                  return next
+                                })
+                              } else {
+                                setInput((current) => ({
+                                  ...current,
+                                  provider: candidate.provider,
+                                  model: candidate.model,
+                                }))
+                                setSelectedCandidateKeys(new Set([candidateKey]))
+                              }
+                              setFieldErrors((current) => ({
                                 ...current,
-                                provider: candidate.provider,
-                                model: candidate.model,
+                                provider: undefined,
+                                model: undefined,
                               }))
-                              setSelectedCandidateKeys(new Set([candidateKey]))
-                            }
-                            setFieldErrors((current) => ({
-                              ...current,
-                              provider: undefined,
-                              model: undefined,
-                            }))
-                          }}
-                        >
-                          <ProviderLogo providerId={candidate.provider} size="sm" />
-                          <span className="grid min-w-0 gap-0.5">
-                            <span className="min-w-0 truncate font-medium">{candidate.label}</span>
-                            <span className="text-muted-foreground grid min-w-0 gap-1 text-xs leading-5 sm:grid-cols-[minmax(0,1fr)_auto]">
-                              <span className="min-w-0 truncate">{candidate.model}</span>
-                              <span className="min-w-0 truncate sm:text-right">
-                                {candidate.provider}
+                            }}
+                          >
+                            <ProviderLogo providerId={candidate.provider} size="sm" />
+                            <span className="grid min-w-0 gap-0.5">
+                              <span className="min-w-0 truncate font-medium">
+                                {candidate.label}
+                              </span>
+                              <span className="text-muted-foreground grid min-w-0 gap-1 text-xs leading-5 sm:grid-cols-[minmax(0,1fr)_auto]">
+                                <span className="min-w-0 truncate">{candidate.model}</span>
+                                <span className="min-w-0 truncate sm:text-right">
+                                  {candidate.provider}
+                                </span>
                               </span>
                             </span>
-                          </span>
-                          {selected ? (
-                            <span className="bg-primary text-primary-foreground flex size-5 shrink-0 items-center justify-center rounded-full">
-                              <Check className="size-3.5" aria-hidden="true" />
-                            </span>
-                          ) : (
-                            <span
-                              className="border-muted-foreground/30 size-5 shrink-0 rounded-full border"
-                              aria-hidden="true"
-                            />
-                          )}
-                        </button>
-                      )
-                    })
-                  ) : (
-                    <div className="text-muted-foreground px-2 py-6 text-center text-sm">
-                      {modelSearch.trim()
-                        ? t('billingPage.prices.form.modelSearchEmpty')
-                        : t('billingPage.prices.form.modelCandidateEmpty')}
-                    </div>
-                  )}
+                            {selected ? (
+                              <span className="bg-primary text-primary-foreground flex size-5 shrink-0 items-center justify-center rounded-full">
+                                <Check className="size-3.5" aria-hidden="true" />
+                              </span>
+                            ) : (
+                              <span
+                                className="border-muted-foreground/30 size-5 shrink-0 rounded-full border"
+                                aria-hidden="true"
+                              />
+                            )}
+                          </button>
+                        )
+                      })
+                    ) : (
+                      <div className="text-muted-foreground px-2 py-6 text-center text-sm">
+                        {modelSearch.trim()
+                          ? t('billingPage.prices.form.modelSearchEmpty')
+                          : t('billingPage.prices.form.modelCandidateEmpty')}
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
-            </div>
-          </CompactField>
-          {candidatesLoading ? (
-            <div className="grid gap-2">
-              <Skeleton className="h-9 rounded-md" />
-              <Skeleton className="h-16 rounded-md" />
-            </div>
-          ) : null}
-          {candidatesError ? (
-            <div className="border-destructive/30 bg-destructive/10 rounded-md border px-3 py-3">
-              <p className="text-destructive text-sm">{candidatesError}</p>
-              <Button
-                type="button"
-                variant="outline"
-                size="md"
-                className="mt-3"
-                disabled={mutating || candidatesFetching}
-                onClick={onRetryCandidates}
-              >
-                {candidatesFetching ? (
-                  <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-                ) : (
-                  <RefreshCw className="size-4" aria-hidden="true" />
-                )}
-                {t('billingPage.prices.form.reloadModels')}
-              </Button>
-            </div>
-          ) : candidatesIssue ? (
-            <div className="border-warning/35 bg-warning/12 text-warning-foreground dark:text-warning rounded-md border px-3 py-2 text-xs leading-5">
-              {candidatesIssue}
-            </div>
-          ) : null}
-        </section>
+            </CompactField>
+            {candidatesLoading ? (
+              <div className="grid gap-2">
+                <Skeleton className="h-9 rounded-md" />
+                <Skeleton className="h-16 rounded-md" />
+              </div>
+            ) : null}
+            {candidatesError ? (
+              <div className="border-destructive/30 bg-destructive/10 rounded-md border px-3 py-3">
+                <p className="text-destructive text-sm">{candidatesError}</p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="md"
+                  className="mt-3"
+                  disabled={mutating || candidatesFetching}
+                  onClick={onRetryCandidates}
+                >
+                  {candidatesFetching ? (
+                    <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <RefreshCw className="size-4" aria-hidden="true" />
+                  )}
+                  {t('billingPage.prices.form.reloadModels')}
+                </Button>
+              </div>
+            ) : candidatesIssue ? (
+              <div className="border-warning/35 bg-warning/12 text-warning-foreground dark:text-warning rounded-md border px-3 py-2 text-xs leading-5">
+                {candidatesIssue}
+              </div>
+            ) : null}
+          </section>
+        )}
         <section
           aria-live="polite"
           className={cn(
@@ -2457,7 +2473,7 @@ function ModelPriceSheet({
               <span className="text-muted-foreground text-xs font-medium">
                 {t('billingPage.prices.form.pricingTarget')}
               </span>
-              {mode.type === 'create' && selectedCandidates.length > 0 ? (
+              {mode.type === 'create' && !target && selectedCandidates.length > 0 ? (
                 <>
                   <span className="font-semibold">
                     {t('billingPage.prices.form.selectedModelsCount', {
@@ -2699,10 +2715,21 @@ function ModelPriceSheet({
 
 export function BillingWorkbenchPage() {
   const { t } = useTranslation()
+  const search = useSearch({ from: '/admin/billing' })
+  const navigate = useNavigate({ from: '/admin/billing' })
+  const priceTarget = useMemo(
+    () =>
+      search.priceProvider && search.priceModel
+        ? { provider: search.priceProvider, model: search.priceModel }
+        : undefined,
+    [search.priceProvider, search.priceModel],
+  )
+  const [targetRuleId, setTargetRuleId] = useState<string | null>(null)
   const [filters, setFilters] = useState<BillingFilters>(() => createDefaultBillingFilters())
   const [textFilters, setTextFilters] = useState(() => createDefaultBillingTextFilters())
   const [datePreset, setDatePreset] = useState<DateRangePreset>('7d')
-  const [activeTab, setActiveTab] = useState<BillingTab>('overview')
+  const [selectedTab, setActiveTab] = useState<BillingTab>('overview')
+  const activeTab = priceTarget ? 'modelPrices' : selectedTab
   const [chargePagination, setChargePagination] = usePersistentPagination(
     uiPreferenceKeys.billingChargePageSize,
     defaultBillingPagination,
@@ -2713,11 +2740,30 @@ export function BillingWorkbenchPage() {
     defaultBillingPagination,
     billingPageSizes,
   )
-  const [sheetMode, setSheetMode] = useState<SheetMode | null>(null)
+  const [localSheetMode, setSheetMode] = useState<SheetMode | null>(null)
   const [modelPriceImportApplying, setModelPriceImportApplying] = useState(false)
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null)
   const previousReportTimezoneRef = useRef<string | null>(null)
   const workbench = useBillingWorkbench(activeTab, filters, chargePagination, balancePagination)
+  const targetRules = useMemo(
+    () =>
+      priceTarget
+        ? workbench.modelPrices.filter((rule) => isTargetPriceRule(rule, priceTarget))
+        : [],
+    [priceTarget, workbench.modelPrices],
+  )
+  const targetRule =
+    targetRuleId === ''
+      ? undefined
+      : (targetRules.find((rule) => rule.id === targetRuleId) ??
+        targetRules.find((rule) => rule.serviceTier === '*' && rule.minInputTokens === 0) ??
+        targetRules[0])
+  let sheetMode = localSheetMode
+  if (priceTarget && workbench.ready && workbench.modelPricesReady) {
+    sheetMode = targetRule
+      ? { type: 'model-price-edit', resource: targetRule }
+      : { type: 'model-price-create' }
+  }
   const modelPriceCandidateIssues: string[] = []
   if (workbench.modelPriceCandidatesIssue) {
     modelPriceCandidateIssues.push(workbench.modelPriceCandidatesIssue)
@@ -2838,6 +2884,11 @@ export function BillingWorkbenchPage() {
   const closeSheet = () => {
     if (sheetMode?.type === 'model-price-import' && modelPriceImportApplying) return
     setSheetMode(null)
+    if (priceTarget) {
+      setActiveTab('modelPrices')
+      setTargetRuleId(null)
+      void navigate({ search: {}, replace: true })
+    }
   }
   const showMutationError = (error: unknown) => {
     toast.error(error instanceof Error ? error.message : t('billingPage.toast.actionFailed'))
@@ -2863,7 +2914,10 @@ export function BillingWorkbenchPage() {
       <Tabs
         value={activeTab}
         className="grid gap-5"
-        onValueChange={(value) => setActiveTab(value as BillingTab)}
+        onValueChange={(value) => {
+          setActiveTab(value as BillingTab)
+          if (priceTarget) void navigate({ search: {}, replace: true })
+        }}
       >
         <TabsList aria-label={t('billingPage.tabs.label')}>
           {tabs.map((tab) => (
@@ -3067,6 +3121,33 @@ export function BillingWorkbenchPage() {
                   </SheetDescription>
                 )}
               </DrawerScaffoldHeader>
+              {priceTarget && targetRules.length > 0 ? (
+                <div className="border-b px-5 py-3">
+                  <CompactField label={t('providersPage.acp.rule')}>
+                    <Select
+                      value={targetRule?.id ?? 'new'}
+                      disabled={workbench.mutating}
+                      onValueChange={(id) => setTargetRuleId(id === 'new' ? '' : id)}
+                    >
+                      <SelectTrigger aria-label={t('providersPage.acp.rule')}>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {targetRules.map((rule) => (
+                          <SelectItem key={rule.id} value={rule.id}>
+                            {formatServiceTier(rule.serviceTier, t)} ·{' '}
+                            {formatContextBand(rule.minInputTokens, t)}
+                            {!rule.enabled && ` · ${t('billingPage.common.disabled')}`}
+                          </SelectItem>
+                        ))}
+                        <SelectItem value="new">
+                          {t('billingPage.prices.actions.create')}
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </CompactField>
+                </div>
+              ) : null}
               {sheetMode.type === 'charge-detail' ? (
                 <ChargeDetailSheet record={sheetMode.record} users={workbench.users} />
               ) : null}
@@ -3189,6 +3270,8 @@ export function BillingWorkbenchPage() {
               ) : null}
               {sheetMode.type === 'model-price-create' || sheetMode.type === 'model-price-edit' ? (
                 <ModelPriceSheet
+                  key={priceTarget ? (targetRule?.id ?? 'new') : undefined}
+                  target={priceTarget}
                   mode={
                     sheetMode.type === 'model-price-create'
                       ? { type: 'create' }

@@ -19,6 +19,7 @@ function modelResource(
     name: id,
     ownedBy: 'openai',
     type: 'openai',
+    routeSource: null,
     providers,
     billingModels: null,
     channel: null,

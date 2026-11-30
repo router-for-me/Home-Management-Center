@@ -89,6 +89,7 @@ export function UpstreamWorkbenchPage({
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['management-credentials'] }),
         queryClient.invalidateQueries({ queryKey: ['management-providers'] }),
+        queryClient.invalidateQueries({ queryKey: ['billing', 'modelPrices'] }),
         queryClient.invalidateQueries({ queryKey: ['upstream-quota-snapshot'] }),
         queryClient.invalidateQueries({ queryKey: ['upstream-quota-credential'] }),
       ])
@@ -203,7 +204,7 @@ export function UpstreamWorkbenchPage({
           />
         </TabsContent>
         <TabsContent value="providers" forceMount className="data-[state=inactive]:hidden">
-          <ProvidersPanel onStatsChange={setProvidersStats} />
+          <ProvidersPanel active={activeTab === 'providers'} onStatsChange={setProvidersStats} />
         </TabsContent>
       </Tabs>
     </section>

@@ -3,6 +3,15 @@ import { createDateRangeInTimeZone } from '@/lib/billing/date-range'
 
 export type BillingTab = 'overview' | 'charges' | 'balanceRecords' | 'modelPrices'
 
+export function normalizeBillingRouteSearch(search: Record<string, unknown>): {
+  priceProvider?: string
+  priceModel?: string
+} {
+  const provider = typeof search.priceProvider === 'string' && search.priceProvider.trim()
+  const model = typeof search.priceModel === 'string' && search.priceModel.trim()
+  return provider && model ? { priceProvider: provider, priceModel: model } : {}
+}
+
 export type DateRangePreset = 'today' | '7d' | '30d' | 'custom'
 
 export function createDefaultBillingFilters(timezone = 'UTC', now = new Date()): BillingFilters {
