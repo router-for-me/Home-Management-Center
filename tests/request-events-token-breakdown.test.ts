@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import {
+  getRequestEventTokenCounts,
   normalizeRequestEventDetail,
   normalizeRequestEventsPage,
 } from '../src/lib/api/management/request-events'
@@ -84,6 +85,49 @@ describe('request events token breakdown', () => {
     expect(detail.event.tokenBreakdown?.input.cacheWriteTokens).toBe(926)
   })
 
+  test.each([
+    [0, 119_526],
+    [119_526, 0],
+  ])(
+    'uses complete v2 counts of %i cache reads and %i cache writes in the list',
+    (reads, writes) => {
+      const record = {
+        tokens: {
+          input_tokens: 119_530,
+          cached_tokens: 119_526,
+          cache_read_tokens: 0,
+          cache_creation_tokens: 119_526,
+          output_tokens: 397,
+          reasoning_tokens: 137,
+          total_tokens: 119_927,
+        },
+        token_breakdown: {
+          schema_version: 2,
+          quality: 'complete',
+          input: {
+            total_tokens: 119_530,
+            uncached_tokens: 4,
+            cache_read_tokens: reads,
+            cache_write_tokens: writes,
+          },
+          output: { total_tokens: 397, non_reasoning_tokens: 260, reasoning_tokens: 137 },
+          total_tokens: 119_927,
+          unclassified_tokens: 0,
+        },
+      }
+      const page = normalizeRequestEventsPage({ items: [record] }, true)
+
+      expect(getRequestEventTokenCounts(page.items[0])).toEqual({
+        inputTokens: 119_530,
+        cacheReadTokens: reads,
+        cacheCreationTokens: writes,
+        outputTokens: 397,
+        reasoningTokens: 137,
+        totalTokens: 119_927,
+      })
+    },
+  )
+
   test('surfaces an inconsistent breakdown instead of deriving buckets', () => {
     const inconsistent = {
       schema_version: 2,
@@ -109,6 +153,7 @@ describe('request events token breakdown', () => {
       totalTokens: 537,
       unclassifiedTokens: 537,
     })
+    expect(getRequestEventTokenCounts(detail.event).cacheReadTokens).toBe(10_000)
   })
 
   test('falls back to the flat counters when the breakdown payload is malformed', () => {
@@ -122,6 +167,16 @@ describe('request events token breakdown', () => {
     expect(page.items[0]?.tokenBreakdown).toBeNull()
     expect(detail.event.tokenBreakdown).toBeNull()
     expect(detail.event.tokens.cacheCreationTokens).toBe(926)
+  })
+
+  test('uses the legacy cached counter for an older record without a breakdown or read count', () => {
+    const record = { tokens: { input_tokens: 120, cached_tokens: 80 } }
+    const page = normalizeRequestEventsPage({ items: [record] })
+
+    expect(getRequestEventTokenCounts(page.items[0])).toMatchObject({
+      inputTokens: 120,
+      cacheReadTokens: 80,
+    })
   })
 
   test('normalizes server-side tool_usage counters when present', () => {
