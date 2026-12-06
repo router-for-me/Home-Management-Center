@@ -104,6 +104,7 @@ import type {
 } from '@/lib/api/management/request-events'
 import {
   defaultRequestEventFilters,
+  getRequestEventTokenCounts,
   isRequestEventLatencyRangeValid,
 } from '@/lib/api/management/request-events'
 import type { CapabilityMap, RuntimeMode } from '@/lib/api/management/types'
@@ -280,41 +281,6 @@ function formatStackedTimestamp(timestamp: string): { time: string; date: string
   return {
     time: `${match[4]}:${match[5]}:${match[6]}`,
     date: `${match[1]}/${match[2]}/${match[3]}`,
-  }
-}
-
-function getEffectiveTokenCounts(event: RequestEvent) {
-  const breakdown = event.tokenBreakdown
-  const rawCached =
-    event.tokens.cacheReadTokens > 0 ? event.tokens.cacheReadTokens : event.tokens.cachedTokens
-  if (breakdown && breakdown.quality === 'complete') {
-    const cachedTokens = Math.max(breakdown.input.cacheReadTokens, rawCached)
-    const cacheCreationTokens = Math.max(
-      breakdown.input.cacheWriteTokens,
-      event.tokens.cacheCreationTokens,
-    )
-    const inputAllTokens = Math.max(
-      breakdown.input.totalTokens,
-      breakdown.input.uncachedTokens + cachedTokens + cacheCreationTokens,
-    )
-    return {
-      inputTokens: inputAllTokens,
-      outputTokens: breakdown.output.totalTokens,
-      reasoningTokens: breakdown.output.reasoningTokens,
-      cacheReadTokens: cachedTokens,
-      cacheCreationTokens,
-      totalTokens: breakdown.totalTokens,
-    }
-  }
-  const cacheCreationTokens = event.tokens.cacheCreationTokens
-  const inputAllTokens = Math.max(event.tokens.inputTokens, rawCached + cacheCreationTokens)
-  return {
-    inputTokens: inputAllTokens,
-    outputTokens: event.tokens.outputTokens,
-    reasoningTokens: event.tokens.reasoningTokens,
-    cacheReadTokens: rawCached,
-    cacheCreationTokens,
-    totalTokens: event.tokens.totalTokens,
   }
 }
 
@@ -1928,7 +1894,7 @@ function RequestEventsTable({
                     const stackedTime = formatStackedTimestamp(event.timestamp)
                     const fullTime = formatDateTime(event.timestamp, i18n) ?? event.timestamp
                     const parsedEndpoint = parseRequestEndpoint(event.endpoint)
-                    const tokenCounts = getEffectiveTokenCounts(event)
+                    const tokenCounts = getRequestEventTokenCounts(event)
                     const cacheHitRate = formatCacheHitRate(
                       tokenCounts.cacheReadTokens,
                       tokenCounts.inputTokens,

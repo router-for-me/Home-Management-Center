@@ -508,6 +508,30 @@ function normalizeTokens(value: unknown): RequestEventTokens {
   }
 }
 
+export function getRequestEventTokenCounts({ tokenBreakdown, tokens }: RequestEvent) {
+  // Legacy cached_tokens can include cache writes even when v2 reports zero reads.
+  if (tokenBreakdown?.quality === 'complete') {
+    return {
+      inputTokens: tokenBreakdown.input.totalTokens,
+      outputTokens: tokenBreakdown.output.totalTokens,
+      reasoningTokens: tokenBreakdown.output.reasoningTokens,
+      cacheReadTokens: tokenBreakdown.input.cacheReadTokens,
+      cacheCreationTokens: tokenBreakdown.input.cacheWriteTokens,
+      totalTokens: tokenBreakdown.totalTokens,
+    }
+  }
+
+  const cacheReadTokens = tokens.cacheReadTokens > 0 ? tokens.cacheReadTokens : tokens.cachedTokens
+  return {
+    inputTokens: Math.max(tokens.inputTokens, cacheReadTokens + tokens.cacheCreationTokens),
+    outputTokens: tokens.outputTokens,
+    reasoningTokens: tokens.reasoningTokens,
+    cacheReadTokens,
+    cacheCreationTokens: tokens.cacheCreationTokens,
+    totalTokens: tokens.totalTokens,
+  }
+}
+
 function normalizePerformance(value: unknown, root: UnknownRecord): RequestEventPerformance {
   const record = toRecord(value)
   return {
