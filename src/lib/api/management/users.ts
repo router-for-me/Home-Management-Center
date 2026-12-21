@@ -33,6 +33,7 @@ export type UserPeriodLimitsSummary = {
 }
 
 export type UserResource = {
+  billingMultiplier?: number | null
   id: string
   numericId: number | null
   username: string
@@ -58,6 +59,7 @@ export type UserPeriodLimitsInput = {
 }
 
 export type UserFormInput = {
+  billingMultiplier?: number | null
   username: string
   password?: string
   credits?: number
@@ -224,6 +226,14 @@ function normalizeUser(record: UnknownRecord, index: number): UserResource {
     id,
     numericId,
     username,
+    billingMultiplier:
+      record.billing_multiplier === null
+        ? null
+        : typeof record.billing_multiplier === 'number' &&
+            Number.isFinite(record.billing_multiplier) &&
+            record.billing_multiplier >= 0
+          ? record.billing_multiplier
+          : undefined,
     hasPassword:
       readBoolean(record, ['password_set', 'passwordSet']) ??
       (typeof record.password === 'string' && record.password.length > 0),
@@ -241,9 +251,17 @@ function normalizeUser(record: UnknownRecord, index: number): UserResource {
 }
 
 function toUserPayload(input: UserFormInput) {
+  if (
+    input.billingMultiplier != null &&
+    (!Number.isFinite(input.billingMultiplier) || input.billingMultiplier < 0)
+  )
+    throw new Error('invalid_limit')
   const periodLimits = input.periodLimits
 
   return {
+    ...(input.billingMultiplier === undefined
+      ? {}
+      : { billing_multiplier: input.billingMultiplier }),
     username: input.username.trim(),
     password: input.password?.trim() || undefined,
     credits: input.credits,
@@ -369,7 +387,29 @@ export async function resetUserPeriodLimits(
 
 export async function createUser(session: ManagementSessionInput, input: UserFormInput) {
   const client = createManagementClient(session)
-  await client.post('/users', toUserPayload(input))
+  const { data } = await client.post<unknown>('/users', toUserPayload(input))
+  verifyMultiplier(data, input)
+}
+
+function verifyMultiplier(data: unknown, input: UserFormInput) {
+  if (input.billingMultiplier === undefined) return
+  const user = isRecord(data) && isRecord(data.user) ? data.user : null
+  if (!user || user.billing_multiplier !== input.billingMultiplier)
+    throw new Error('multiplier_unconfirmed')
+}
+
+export function userPatch(user: UserResource, input: UserFormInput) {
+  const previous: UnknownRecord = toUserPayload({
+    username: user.username,
+    credits: user.credits,
+    billingMultiplier: user.billingMultiplier,
+    periodLimits: user.periodLimits,
+  })
+  return Object.fromEntries(
+    Object.entries(toUserPayload(input)).filter(
+      ([key, value]) => value !== undefined && value !== previous[key],
+    ),
+  )
 }
 
 export async function updateUser(
@@ -378,7 +418,10 @@ export async function updateUser(
   input: UserFormInput,
 ) {
   const client = createManagementClient(session)
-  await client.patch(`/users/${encodeURIComponent(user.id)}`, toUserPayload(input))
+  const patch = userPatch(user, input)
+  if (Object.keys(patch).length === 0) return
+  const { data } = await client.patch<unknown>(`/users/${encodeURIComponent(user.id)}`, patch)
+  if ('billing_multiplier' in patch) verifyMultiplier(data, input)
 }
 
 export async function deleteUser(session: ManagementSessionInput, user: UserResource) {

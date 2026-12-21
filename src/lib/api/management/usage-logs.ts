@@ -4,6 +4,8 @@ import { createManagementClient, toManagementApiError } from '@/lib/api/manageme
 import type { ManagementApiError, ManagementSessionInput } from '@/lib/api/management/types'
 import { parseCalendarDate } from '@/lib/date-range'
 
+import { type SessionScope, emptySessionFilters, sessionQueryParams } from './session-filters'
+
 type UnknownRecord = Record<string, unknown>
 export type UsageLogIssueScope =
   | 'runtimeSettings'
@@ -114,7 +116,7 @@ const defaultUsageAggregateSortableMetrics: UsageAggregateMetric[] = [
   'p95_latency_ms',
 ]
 
-export type UsageFilters = {
+export type UsageFilters = SessionScope & {
   range: UsageTimeRangePreset
   status: UsageStatusFilter
   provider: string
@@ -152,6 +154,7 @@ export const defaultUsageFilters: UsageFilters = {
   executorType: 'all',
   statusCode: 'all',
   requestId: '',
+  ...emptySessionFilters,
   user: '',
   clientKey: '',
   credentialId: '',
@@ -352,6 +355,9 @@ export type UsageRecord = {
   usageId: number
   timestamp: string
   requestId: string | null
+  sessionId: string | null
+  parentSessionId: string | null
+  rootSessionId: string | null
   upstreamRequestId: string | null
   status: 'success' | 'failed'
   failed: boolean
@@ -1222,6 +1228,9 @@ function normalizeUsageRecord(
     usageId,
     timestamp: readString(record, 'timestamp') ?? new Date().toISOString(),
     requestId: readStringFromKeys(record, ['request_id', 'requestId']),
+    sessionId: readStringFromKeys(record, ['session_id', 'sessionId']),
+    parentSessionId: readStringFromKeys(record, ['parent_session_id', 'parentSessionId']),
+    rootSessionId: readStringFromKeys(record, ['root_session_id', 'rootSessionId']),
     upstreamRequestId: readStringFromKeys(record, ['upstream_request_id', 'upstreamRequestId']),
     status: failed ? 'failed' : 'success',
     failed,
@@ -1828,6 +1837,7 @@ function getUsageRecordQueryParams(filters: UsageFilters, pagination = true) {
     ...(filters.executorType !== 'all' ? { executor_type: filters.executorType } : {}),
     ...(filters.statusCode !== 'all' ? { status_code: filters.statusCode } : {}),
     ...(trimmedRequestId ? { request_id: trimmedRequestId } : {}),
+    ...sessionQueryParams(filters),
     ...(trimmedUser ? { user: trimmedUser } : {}),
     ...(trimmedClientKey ? { client_key: trimmedClientKey } : {}),
     ...(trimmedCredentialId ? { credential_id: trimmedCredentialId } : {}),
@@ -1957,6 +1967,9 @@ export function getUsageOptionFilters(filters: UsageFilters): UsageFilters {
     customTo: filters.customTo,
     search: filters.search,
     requestId: filters.requestId,
+    sessionId: filters.sessionId,
+    parentSessionId: filters.parentSessionId,
+    rootSessionId: filters.rootSessionId,
     credentialId: filters.credentialId,
     authIndex: filters.authIndex,
     user: filters.user,

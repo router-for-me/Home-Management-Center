@@ -1,10 +1,11 @@
 import { useMemo } from 'react'
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import type { BillingTab } from '@/features/billing/billing-model'
 import { useModelPriceRules } from '@/features/billing/use-model-price-rules'
 import {
+  BillingSettingsUnconfirmed,
   createModelPrice,
   deleteModelPrice,
   fetchBalanceRecords,
@@ -13,6 +14,7 @@ import {
   fetchBillingTierDiagnostics,
   fetchChargeRecords,
   toBillingApiError,
+  unpricedDispatchSupport,
   updateBillingSettings,
   updateModelPrice,
 } from '@/lib/api/management/billing'
@@ -24,7 +26,9 @@ import {
 import type {
   BillingFilters,
   BillingPagination,
+  BillingSettings,
   BillingSettingsUpdate,
+  DiagnosticFilter,
   ModelPrice,
   ModelPriceInput,
 } from '@/lib/api/management/billing-types'
@@ -85,17 +89,20 @@ export function useBillingWorkbench(
   filters: BillingFilters,
   chargePagination: BillingPagination,
   balancePagination: BillingPagination,
+  diagnostic: DiagnosticFilter = 'all',
 ) {
   const queryClient = useQueryClient()
   const { session, connected, checking, connectedAt, ready, runtimeMode } = useManagementSession()
+  const dispatchSupport = useCapabilityStore((s) => unpricedDispatchSupport(s.serverInfo))
   const billingSettingsQueryKey = ['billing', 'settings', session.baseUrl, connectedAt]
+  const writingSettings = useIsMutating({ mutationKey: billingSettingsQueryKey }) > 0
   const billingSettingsQuery = useQuery({
     queryKey: billingSettingsQueryKey,
-    enabled: ready,
+    enabled: ready && !writingSettings,
     retry: false,
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       try {
-        return await fetchBillingSettings(session)
+        return await fetchBillingSettings(session, signal)
       } catch (error) {
         throw toBillingApiError(error)
       }
@@ -113,7 +120,7 @@ export function useBillingWorkbench(
     [connectedAt, filters, session.baseUrl],
   )
   const overviewQueryKey = ['billing', 'overview', ...queryScope]
-  const chargesQueryKey = ['billing', 'charges', ...queryScope, chargePagination]
+  const chargesQueryKey = ['billing', 'charges', ...queryScope, chargePagination, diagnostic]
   const balanceRecordsQueryKey = ['billing', 'balanceRecords', ...queryScope, balancePagination]
   const modelPriceCandidatesQueryKey = [
     'billing',
@@ -142,7 +149,7 @@ export function useBillingWorkbench(
     retry: false,
     queryFn: async () => {
       try {
-        return await fetchChargeRecords(session, filters, chargePagination)
+        return await fetchChargeRecords(session, filters, chargePagination, diagnostic)
       } catch (error) {
         throw toBillingApiError(error)
       }
@@ -230,24 +237,35 @@ export function useBillingWorkbench(
 
   const createPriceMutation = useMutation({
     mutationFn: (input: ModelPriceInput) => createModelPrice(session, input),
-    onSuccess: () => {
-      void invalidateModelPrices()
-    },
-    onError: toError,
+    onSettled: invalidateModelPrices,
   })
 
+  const cancelSettingsRead = () =>
+    queryClient.cancelQueries({ queryKey: billingSettingsQueryKey, exact: true })
+  const publishSettings = async (settings: BillingSettings) => {
+    // A manual refresh may have started while the PATCH was in flight.
+    await cancelSettingsRead()
+    queryClient.setQueryData(billingSettingsQueryKey, settings)
+    for (const report of ['overview', 'charges', 'balanceRecords', 'settingsDiagnostics']) {
+      void queryClient.invalidateQueries({
+        queryKey: ['billing', report, session.baseUrl, connectedAt],
+      })
+    }
+  }
   const updateBillingSettingsMutation = useMutation({
+    mutationKey: billingSettingsQueryKey,
+    retry: false,
+    onMutate: cancelSettingsRead,
     mutationFn: (input: BillingSettingsUpdate) => updateBillingSettings(session, input),
-    onSuccess: (settings) => {
-      queryClient.setQueryData(billingSettingsQueryKey, settings)
-      void queryClient.invalidateQueries({ queryKey: ['billing', 'overview'] })
-      void queryClient.invalidateQueries({ queryKey: ['billing', 'charges'] })
-      void queryClient.invalidateQueries({ queryKey: ['billing', 'balanceRecords'] })
+    onSuccess: publishSettings,
+    onError: (error) => {
+      if (error instanceof BillingSettingsUnconfirmed) return publishSettings(error.current)
+      return queryClient.invalidateQueries({ queryKey: billingSettingsQueryKey })
     },
-    onError: toError,
   })
 
   const previewModelPriceImportMutation = useMutation({
+    gcTime: 0,
     mutationFn: (input: ModelPriceImportPreviewInput) => previewModelPriceImport(session, input),
     retry: (failures, error) =>
       failures < 1 &&
@@ -276,19 +294,13 @@ export function useBillingWorkbench(
         await createModelPrice(session, input)
       }
     },
-    onSuccess: () => {
-      void invalidateModelPrices()
-    },
-    onError: toError,
+    onSettled: invalidateModelPrices,
   })
 
   const updatePriceMutation = useMutation({
     mutationFn: ({ resource, input }: { resource: ModelPrice; input: ModelPriceInput }) =>
       updateModelPrice(session, resource, input),
-    onSuccess: () => {
-      void invalidateModelPrices()
-    },
-    onError: toError,
+    onSettled: invalidateModelPrices,
   })
 
   const deletePriceMutation = useMutation({
@@ -315,6 +327,12 @@ export function useBillingWorkbench(
       : overviewQuery.error
         ? toError(overviewQuery.error).message
         : null,
+    diagnosticUnsupported: chargesQuery.data?.items.some(
+      (row) =>
+        !row.hasDiagnostic ||
+        (diagnostic !== 'all' &&
+          (diagnostic === 'any' ? !row.costDiagnostic : row.costDiagnostic !== diagnostic)),
+    ),
     charges: chargesQuery.data?.items ?? [],
     chargesTotal: chargesQuery.data?.total ?? 0,
     chargesLoading: billingSettingsQuery.isLoading || chargesQuery.isLoading,
@@ -339,6 +357,7 @@ export function useBillingWorkbench(
     modelPricesLoading: modelPricesQuery.isLoading,
     modelPricesFetching: modelPricesQuery.isFetching,
     modelPricesError: modelPricesQuery.error ? toError(modelPricesQuery.error).message : null,
+    dispatchSupport,
     billingSettings: billingSettingsQuery.data ?? null,
     billingSettingsLoading: billingSettingsQuery.isLoading,
     billingSettingsFetching: billingSettingsQuery.isFetching,
@@ -373,7 +392,13 @@ export function useBillingWorkbench(
     createModelPrice: createPriceMutation.mutateAsync,
     createModelPrices: createPricesMutation.mutateAsync,
     updateBillingSettings: updateBillingSettingsMutation.mutateAsync,
-    previewModelPriceImport: previewModelPriceImportMutation.mutateAsync,
+    previewModelPriceImport: async (input: ModelPriceImportPreviewInput) => {
+      try {
+        return await previewModelPriceImportMutation.mutateAsync(input)
+      } finally {
+        if (input.catalogJson) previewModelPriceImportMutation.reset()
+      }
+    },
     applyModelPriceImport: (
       input: ModelPriceImportApplyInput,
       onProgress?: (progress: ModelPriceImportProgress) => void,
@@ -383,7 +408,7 @@ export function useBillingWorkbench(
     mutating:
       createPriceMutation.isPending ||
       createPricesMutation.isPending ||
-      updateBillingSettingsMutation.isPending ||
+      writingSettings ||
       previewModelPriceImportMutation.isPending ||
       applyModelPriceImportMutation.isPending ||
       updatePriceMutation.isPending ||

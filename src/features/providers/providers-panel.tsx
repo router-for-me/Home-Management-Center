@@ -94,6 +94,7 @@ import {
   type ProviderModelDefinition,
   type ProviderModelDiscoveryInput,
   type ProviderModelEntryInput,
+  ProviderModesUnconfirmed,
   type ProviderRequestScopedErrorRule,
   type ProviderResource,
 } from '@/lib/api/management/providers'
@@ -128,6 +129,7 @@ function emptyModelEntry(): ProviderModelEntryInput {
     outputModalitiesText: '',
     useMaxCompletionTokens: false,
     thinkingEnabled: false,
+    thinkingModes: [],
     thinkingLevels: [],
     thinkingMin: '',
     thinkingMax: '',
@@ -931,6 +933,11 @@ function ProviderModelCatalog({
                         })}
                       </span>
                     ) : null}
+                    {model.thinkingModes?.length ? (
+                      <span>
+                        {t('modelModes.title')} · {model.thinkingModes.join(', ')}
+                      </span>
+                    ) : null}
                     {model.thinkingLevels.length > 0 ? (
                       <span>
                         {t('providersPage.modelCatalog.thinking', {
@@ -1032,6 +1039,7 @@ export function ProviderFormPanel({
   onTestModel: (input: ProviderConnectivityTestInput) => Promise<void>
 }) {
   const { t } = useTranslation()
+  const submitting = useRef(false)
   const [draft, setForm] = useState<ProviderEntryFormInput>(() =>
     createFormState(mode === 'create' ? null : resource, descriptor),
   )
@@ -1100,6 +1108,7 @@ export function ProviderFormPanel({
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    if (submitting.current || mutating) return
 
     const { fieldErrors: nextFieldErrors, generalError } = validateProviderForm(
       descriptor,
@@ -1117,6 +1126,7 @@ export function ProviderFormPanel({
       return
     }
 
+    submitting.current = true
     try {
       setLocalError(null)
       setFieldErrors({})
@@ -1133,6 +1143,8 @@ export function ProviderFormPanel({
             ? error.message
             : String(error),
       )
+    } finally {
+      submitting.current = false
     }
   }
 
@@ -2791,6 +2803,19 @@ export function ProviderFormPanel({
                           </span>
                         </label>
                       )}
+                      <label className={fieldClassName}>
+                        <span>{t('modelModes.title')}</span>
+                        <Input
+                          disabled={mutating}
+                          value={(model.thinkingModes ?? []).join(',')}
+                          onChange={(e) =>
+                            updateModelField(index, 'thinkingModes', e.target.value.split(/[,，]/))
+                          }
+                        />
+                        <span className="text-muted-foreground text-xs">
+                          {t('modelModes.hint')}
+                        </span>
+                      </label>
                       <div className="grid gap-1.5">
                         <span className="text-muted-foreground text-xs font-medium">
                           {t('providersPage.form.modelThinkingLevels')}
@@ -3342,26 +3367,34 @@ export function ProvidersPanel({
     setDeleteDialogOpen(true)
   }
 
-  const handleCreate = async (input: ProviderEntryFormInput) => {
-    await workbench.createProvider({
-      providerId: activeGroup.id,
-      input,
-    })
-    toast.success(t('providersPage.toast.created'))
+  const finishSave = async (write: Promise<void>, success: string) => {
+    try {
+      await write
+      toast.success(success)
+    } catch (error) {
+      if (!(error instanceof ProviderModesUnconfirmed)) throw error
+      toast.warning(t('modelModes.unconfirmed'), {
+        action: { label: t('operationState.refresh'), onClick: workbench.refetch },
+      })
+    }
     setPanelMode('detail')
-    setSelectedResourceId(null)
     setResourcePanelOpen(false)
+  }
+
+  const handleCreate = async (input: ProviderEntryFormInput) => {
+    await finishSave(
+      workbench.createProvider({ providerId: activeGroup.id, input }),
+      t('providersPage.toast.created'),
+    )
+    setSelectedResourceId(null)
   }
 
   const handleUpdate = async (input: ProviderEntryFormInput) => {
     if (!editingResource) return
-    await workbench.updateProvider({
-      resource: editingResource,
-      input,
-    })
-    toast.success(t('providersPage.toast.updated'))
-    setPanelMode('detail')
-    setResourcePanelOpen(false)
+    await finishSave(
+      workbench.updateProvider({ resource: editingResource, input }),
+      t('providersPage.toast.updated'),
+    )
   }
 
   const handleDelete = async () => {

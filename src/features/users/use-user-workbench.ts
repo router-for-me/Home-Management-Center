@@ -6,6 +6,7 @@ import {
   type AccessGroupInput,
   type AccessGroupKind,
   type AccessGroupResource,
+  type BindingChange,
   createAccessGroup,
   createAccessGroupDetail,
   deleteAccessGroup,
@@ -15,6 +16,7 @@ import {
   fetchChannelGroupCredentialCandidates,
   toAccessGroupsApiError,
   updateAccessGroup,
+  updateAccessGroupDetail,
 } from '@/lib/api/management/access-groups'
 import {
   type AccessKeyFormInput,
@@ -458,6 +460,9 @@ export function useUserWorkbench({
       }
     },
     onSuccess: invalidateUsers,
+    onError: (error) => {
+      if (error.message === 'multiplier_unconfirmed') void invalidateUsers()
+    },
   })
 
   const updateUserMutation = useMutation({
@@ -469,6 +474,9 @@ export function useUserWorkbench({
       }
     },
     onSuccess: invalidateUsers,
+    onError: (error) => {
+      if (error.message === 'multiplier_unconfirmed') void invalidateUsers()
+    },
   })
 
   const deleteUserMutation = useMutation({
@@ -702,6 +710,16 @@ export function useUserWorkbench({
     onSuccess: invalidateBinding,
   })
 
+  const updateGroupDetailMutation = useMutation({
+    mutationFn: (change: BindingChange) => updateAccessGroupDetail(session, change),
+    retry: false,
+    onSettled: async () => {
+      await Promise.all([
+        invalidateAccess(),
+        queryClient.invalidateQueries({ queryKey: credentialCandidatesQueryKey }),
+      ])
+    },
+  })
   const deleteGroupDetailMutation = useMutation({
     mutationFn: async (detail: AccessGroupDetailResource) => {
       try {
@@ -732,6 +750,7 @@ export function useUserWorkbench({
     deleteGroupMutation.isPending ||
     createGroupDetailMutation.isPending ||
     createGroupDetailsMutation.isPending ||
+    updateGroupDetailMutation.isPending ||
     deleteGroupDetailMutation.isPending
 
   return {
@@ -813,6 +832,7 @@ export function useUserWorkbench({
     deleteGroup: deleteGroupMutation.mutateAsync,
     createGroupDetail: createGroupDetailMutation.mutateAsync,
     createGroupDetails: createGroupDetailsMutation.mutateAsync,
+    updateGroupDetail: updateGroupDetailMutation.mutateAsync,
     deleteGroupDetail: deleteGroupDetailMutation.mutateAsync,
     mutating,
   }

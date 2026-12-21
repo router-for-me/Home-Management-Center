@@ -39,7 +39,6 @@ import {
   ContainedTable,
   TablePaginationStatus,
   TableSurface,
-  TableSurfaceHeader,
   stickyTableHeaderClassName,
 } from '@/components/shared/table-surface'
 import { TableSpacerRow, useVirtualTableRows } from '@/components/shared/virtual-table-rows'
@@ -83,13 +82,24 @@ import {
   ObservabilityDisconnectedState,
   ObservabilityErrorState,
   ObservabilityLoadingState,
+  RecordTableHeader,
+  RecordTableLoading,
   RequestTokenBreakdown,
   downloadBlob,
   formatDateTime,
   getObservabilityVerdictBadgeClassName,
 } from '@/features/observability/observability-components'
 import { useRequestEventsWorkbench } from '@/features/request-events/use-request-events-workbench'
-import type { UsageWorkspaceView } from '@/features/usage-observability/usage-route'
+import {
+  SessionFields,
+  SessionFilter,
+  SessionLink,
+  SessionLookupUnavailable,
+} from '@/features/usage-observability/session-controls'
+import type {
+  SessionFilterProps,
+  UsageWorkspaceView,
+} from '@/features/usage-observability/usage-route'
 import { UsageWorkspaceShell } from '@/features/usage-observability/usage-workspace-shell'
 import { useLocalStoragePreference } from '@/hooks/use-local-storage-preference'
 import { usePersistentColumnVisibility } from '@/hooks/use-persistent-column-visibility'
@@ -109,6 +119,7 @@ import {
 } from '@/lib/api/management/request-events'
 import type { CapabilityMap, RuntimeMode } from '@/lib/api/management/types'
 import { formatUsageAmount } from '@/lib/billing/amount-format'
+import { COST_ITEM_KEY_TO_I18N } from '@/lib/billing/cost-items'
 import { formatCompactNumber, formatNumber } from '@/lib/number-format'
 import { type PreferenceNormalizer, uiPreferenceKeys } from '@/lib/ui-preferences'
 import { cn } from '@/lib/utils'
@@ -308,60 +319,6 @@ type ToolUsageFieldKey =
   | 'googleMapsChunks'
   | 'imageGenerationCalls'
 
-const COST_ITEM_KEY_TO_I18N: Record<string, { i18nKey: string; isUnit?: boolean }> = {
-  input: { i18nKey: 'input' },
-  'expr:p': { i18nKey: 'input' },
-  image_input: { i18nKey: 'imageInput' },
-  'expr:pi': { i18nKey: 'imageInput' },
-  audio_input: { i18nKey: 'audioInput' },
-  'expr:pa': { i18nKey: 'audioInput' },
-  video_input: { i18nKey: 'videoInput' },
-  'expr:pv': { i18nKey: 'videoInput' },
-  file_input: { i18nKey: 'fileInput' },
-  'expr:pf': { i18nKey: 'fileInput' },
-  cache_read: { i18nKey: 'cacheRead' },
-  'expr:cr': { i18nKey: 'cacheRead' },
-  cached_text: { i18nKey: 'cachedText' },
-  'expr:ct': { i18nKey: 'cachedText' },
-  image_cache_read: { i18nKey: 'imageCacheRead' },
-  'expr:cri': { i18nKey: 'imageCacheRead' },
-  audio_cache_read: { i18nKey: 'audioCacheRead' },
-  'expr:cra': { i18nKey: 'audioCacheRead' },
-  cache_write: { i18nKey: 'cacheWrite' },
-  'expr:cw': { i18nKey: 'cacheWrite' },
-  cache_write_30m: { i18nKey: 'cacheWrite30m' },
-  'expr:cw30m': { i18nKey: 'cacheWrite30m' },
-  cache_write_1h: { i18nKey: 'cacheWrite1h' },
-  'expr:cw1h': { i18nKey: 'cacheWrite1h' },
-  cache_write_12h: { i18nKey: 'cacheWrite12h' },
-  'expr:cw12h': { i18nKey: 'cacheWrite12h' },
-  output: { i18nKey: 'output' },
-  'expr:c': { i18nKey: 'output' },
-  reasoning: { i18nKey: 'reasoning' },
-  'expr:r': { i18nKey: 'reasoning' },
-  image_output: { i18nKey: 'imageOutput' },
-  'expr:ci': { i18nKey: 'imageOutput' },
-  audio_output: { i18nKey: 'audioOutput' },
-  'expr:ca': { i18nKey: 'audioOutput' },
-  video_output: { i18nKey: 'videoOutput' },
-  'expr:cv': { i18nKey: 'videoOutput' },
-  web_search_calls: { i18nKey: 'webSearch', isUnit: true },
-  x_search_calls: { i18nKey: 'xSearch', isUnit: true },
-  code_execution_calls: { i18nKey: 'codeExecution', isUnit: true },
-  'expr:ws': { i18nKey: 'webSearch', isUnit: true },
-  'expr:wsq': { i18nKey: 'webSearchQuery', isUnit: true },
-  'expr:wf': { i18nKey: 'webFetch', isUnit: true },
-  'expr:xs': { i18nKey: 'xSearch', isUnit: true },
-  'expr:ce': { i18nKey: 'codeExecution', isUnit: true },
-  'expr:fs': { i18nKey: 'fileSearch', isUnit: true },
-  'expr:ds': { i18nKey: 'documentSearch', isUnit: true },
-  'expr:mcp': { i18nKey: 'mcp', isUnit: true },
-  'expr:maps': { i18nKey: 'googleMaps', isUnit: true },
-  'expr:src': { i18nKey: 'sourcesUsed', isUnit: true },
-  'expr:st': { i18nKey: 'serverTools', isUnit: true },
-  images: { i18nKey: 'images', isUnit: true },
-}
-
 const COST_ITEM_ORDER = [
   'input',
   'expr:p',
@@ -436,16 +393,21 @@ function buildCostTooltipRows(
     const mergedItems: Record<string, { tokens: number; pricePerMillion: number; cost: number }> =
       {}
     for (const [rawKey, item] of Object.entries(bd.items)) {
+      if (item.tokens === null || item.cost === null) continue
       const key = rawKey === 'reasoning' ? 'output' : rawKey === 'expr:r' ? 'expr:c' : rawKey
-      const prev = mergedItems[key]
+      const prev = Object.hasOwn(mergedItems, key) ? mergedItems[key] : undefined
       if (prev) {
         mergedItems[key] = {
           tokens: prev.tokens + item.tokens,
-          pricePerMillion: prev.pricePerMillion || item.pricePerMillion,
+          pricePerMillion: prev.pricePerMillion || item.pricePerMillion || 0,
           cost: Number((prev.cost + item.cost).toFixed(8)),
         }
       } else {
-        mergedItems[key] = { ...item }
+        mergedItems[key] = {
+          tokens: item.tokens,
+          cost: item.cost,
+          pricePerMillion: item.pricePerMillion ?? 0,
+        }
       }
     }
 
@@ -485,7 +447,7 @@ function buildCostTooltipRows(
       })
     }
 
-    if (bd.request > 0) {
+    if (bd.request !== null && bd.request > 0) {
       rows.push({
         label: t('requestEventsPage.detail.costBreakdown.requestFee'),
         value: formatAmount(bd.request, billing.currency) ?? '$0',
@@ -503,7 +465,7 @@ function buildCostTooltipRows(
       })
     }
 
-    if (bd.billingMultiplier && bd.billingMultiplier !== 1) {
+    if (bd.billingMultiplier !== null && bd.billingMultiplier !== 1) {
       rows.push({
         label: t('requestEventsPage.detail.costBreakdown.billingMultiplier'),
         value: `×${bd.billingMultiplier}`,
@@ -694,6 +656,7 @@ function hasActiveFilters(filters: RequestEventFilters) {
   return (
     filters.range !== '24h' ||
     filters.search.trim() !== '' ||
+    Boolean(filters.sessionId || filters.parentSessionId || filters.rootSessionId) ||
     filters.requestId.trim() !== '' ||
     filters.eventType !== 'all' ||
     filters.status !== 'all' ||
@@ -786,6 +749,7 @@ function RequestEventsCapabilityStrip({ capabilities }: { capabilities: Capabili
 
 function RequestEventsHeader({
   canRefresh,
+  loading,
   capabilities,
   errorMessage,
   isFetching,
@@ -795,6 +759,7 @@ function RequestEventsHeader({
   runtimeMode,
 }: {
   canRefresh: boolean
+  loading: boolean
   capabilities: CapabilityMap
   errorMessage: string | null
   isFetching: boolean
@@ -808,20 +773,30 @@ function RequestEventsHeader({
 
   return (
     <PageHeader
-      title={t(`requestEventsPage.verdict.${verdict}.title`)}
-      titleMeta={
-        <span
-          className={cn(
-            'inline-flex items-center rounded-md border px-2 py-1 text-xs font-medium',
-            getObservabilityVerdictBadgeClassName(verdict),
-          )}
-        >
-          {t(`requestEventsPage.verdict.${verdict}.badge`)}
-        </span>
+      title={
+        loading
+          ? t('requestEventsPage.table.title')
+          : t(`requestEventsPage.verdict.${verdict}.title`)
       }
-      description={t(`requestEventsPage.verdict.${verdict}.description`, {
-        mode: t(`runtimeMode.${runtimeMode}`),
-      })}
+      titleMeta={
+        loading ? null : (
+          <span
+            className={cn(
+              'inline-flex items-center rounded-md border px-2 py-1 text-xs font-medium',
+              getObservabilityVerdictBadgeClassName(verdict),
+            )}
+          >
+            {t(`requestEventsPage.verdict.${verdict}.badge`)}
+          </span>
+        )
+      }
+      description={
+        loading
+          ? t('operationState.loading')
+          : t(`requestEventsPage.verdict.${verdict}.description`, {
+              mode: t(`runtimeMode.${runtimeMode}`),
+            })
+      }
       meta={
         <>
           <span>
@@ -858,7 +833,7 @@ function appendSelectedOption(options: string[], value: string) {
   return [...options, value].sort()
 }
 
-function RequestEventsFiltersToolbar({
+export function RequestEventsFiltersToolbar({
   disabled,
   filters,
   options,
@@ -1224,7 +1199,7 @@ function NumberRangeInputGroup({
   )
 }
 
-function RequestEventDetailSheet({
+export function RequestEventDetailSheet({
   detail,
   downloadingRequestLogId,
   error,
@@ -1305,6 +1280,7 @@ function RequestEventDetailSheet({
                 >
                   {event.requestId ?? t('requestEventsPage.status.unknownRequest')}
                 </DiagnosticDetailField>
+                <SessionFields record={event} />
                 <DiagnosticDetailField
                   label={t('requestEventsPage.detail.fields.upstreamRequestId')}
                   copyValue={event.upstreamRequestId}
@@ -1526,8 +1502,10 @@ function RequestEventsTable({
   events,
   filters,
   filterOptions,
+  sessionFilter,
   filtersValid,
   isExporting,
+  loading,
   fetching,
   mutating,
   liveRefresh,
@@ -1550,8 +1528,10 @@ function RequestEventsTable({
   events: RequestEventsPageData | null
   filters: RequestEventFilters
   filterOptions: RequestEventFilterOptions | null
+  sessionFilter: ReactNode
   filtersValid: boolean
   isExporting: boolean
+  loading: boolean
   fetching: boolean
   mutating: boolean
   liveRefresh: {
@@ -1706,26 +1686,12 @@ function RequestEventsTable({
   // The spacers have to span the row, action column included.
   const tableColumnCount = visibleColumnConfigs.length + 1
 
-  // Export, the column menu and the clear action all act on a result, so they
-  // wait for one; an empty result carries its own clear action instead.
-  const hasRows = Boolean(events) && rows.length > 0
-
   return (
     <TooltipProvider delayDuration={120}>
       <TableSurface className="min-w-0">
-        {/*
-        The collection's tools share the title row rather than a toolbar row of
-        their own under the filters, which cost the first screen 53px.
-      */}
-        <TableSurfaceHeader
+        <RecordTableHeader
           title={t('requestEventsPage.table.title')}
-          /*
-          Up to five tools share this row. Where they do not fit beside the title
-          they wrap under it, right-aligned, instead of folding the title onto two
-          lines - Russian at 1024px with the clear action showing.
-        */
-          titleClassName="md:shrink-0"
-          actionsClassName="w-full flex-col sm:w-auto sm:flex-row sm:items-center md:min-w-0 md:shrink md:justify-end"
+          sessionFilter={sessionFilter}
           actions={
             <>
               <NewItemsNotice
@@ -1739,7 +1705,7 @@ function RequestEventsTable({
                 describedBy={!liveRefresh.available ? liveRefreshStatusId : undefined}
                 onEnabledChange={liveRefresh.setEnabled}
               />
-              {hasRows ? (
+              {loading || rows.length > 0 ? (
                 <>
                   {/*
                   Not in the filter row: there it widened the row's own track, and
@@ -1761,7 +1727,7 @@ function RequestEventsTable({
                     type="button"
                     variant="outline"
                     size="md"
-                    disabled={!canExport || !filtersValid || isExporting || mutating}
+                    disabled={loading || !canExport || !filtersValid || isExporting || mutating}
                     onClick={onExport}
                   >
                     {isExporting ? (
@@ -2296,6 +2262,7 @@ function RequestEventsTable({
                             <p className="text-muted-foreground truncate font-mono text-xs">
                               {event.upstreamRequestId ?? <EmptyValue />}
                             </p>
+                            <SessionLink id={event.sessionId} />
                           </TableCell>
                         ) : null}
                         {isColumnRendered('error') ? (
@@ -2349,6 +2316,8 @@ function RequestEventsTable({
               }
             />
           )
+        ) : loading ? (
+          <RecordTableLoading />
         ) : !filtersValid ? (
           <TableEmptyState
             kind="filtered-empty"
@@ -2451,12 +2420,16 @@ function RequestEventsTable({
 export function RequestEventsPage({
   view,
   onViewChange,
-}: {
+  scope,
+  onScopeChange,
+}: SessionFilterProps & {
   view: UsageWorkspaceView
   onViewChange: (view: UsageWorkspaceView) => void
 }) {
   const { t } = useTranslation()
-  const workbench = useRequestEventsWorkbench()
+  const workbench = useRequestEventsWorkbench(scope)
+  const [sessionReset, setSessionReset] = useState(0)
+  const changeSessionScope = workbench.capabilities.requestEvents && onScopeChange
   const renderState = (content: ReactNode) => (
     <UsageWorkspaceShell view={view} onViewChange={onViewChange}>
       {content}
@@ -2468,9 +2441,6 @@ export function RequestEventsPage({
   }
   if (!workbench.connected) {
     return renderState(<ObservabilityDisconnectedState copyKey="requestEventsPage" />)
-  }
-  if (workbench.isPending && workbench.capabilities.requestEvents) {
-    return renderState(<ObservabilityLoadingState />)
   }
   if (
     workbench.isError &&
@@ -2518,6 +2488,7 @@ export function RequestEventsPage({
       header={
         <RequestEventsHeader
           canRefresh={workbench.canRefresh}
+          loading={workbench.isPending}
           capabilities={workbench.capabilities}
           errorMessage={workbench.errorMessage}
           isFetching={workbench.isFetching}
@@ -2544,7 +2515,20 @@ export function RequestEventsPage({
         ]}
       />
 
+      {changeSessionScope && !workbench.capabilities.usageSessionTree ? (
+        <SessionLookupUnavailable quiet />
+      ) : null}
       <RequestEventsTable
+        sessionFilter={
+          changeSessionScope && workbench.capabilities.usageSessionTree ? (
+            <SessionFilter
+              key={sessionReset}
+              scope={scope}
+              disabled={workbench.mutating}
+              onChange={changeSessionScope}
+            />
+          ) : null
+        }
         canExport={workbench.capabilities.requestEventExport}
         errorMessage={workbench.capabilities.requestEvents ? workbench.errorMessage : null}
         events={workbench.events}
@@ -2552,6 +2536,7 @@ export function RequestEventsPage({
         filterOptions={workbench.filterOptions}
         filtersValid={workbench.filtersValid}
         isExporting={workbench.isExporting}
+        loading={workbench.isPending}
         fetching={workbench.isFetching}
         mutating={workbench.mutating}
         liveRefresh={workbench.liveRefresh}
@@ -2562,7 +2547,11 @@ export function RequestEventsPage({
         pendingItemsTruncated={workbench.pendingEventsTruncated}
         onAcceptPendingItems={workbench.acceptPendingEvents}
         pageSizeOptions={workbench.pageSizeOptions}
-        onClearFilters={workbench.clearFilters}
+        onClearFilters={() => {
+          setSessionReset((key) => key + 1)
+          workbench.clearFilters()
+          onScopeChange?.({})
+        }}
         onExport={() => void handleExport()}
         onFilterChange={workbench.updateFilters}
         onInspect={workbench.selectEvent}

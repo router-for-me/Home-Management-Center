@@ -16,6 +16,7 @@ import { createRoot } from 'react-dom/client'
 import type { Root } from 'react-dom/client'
 
 import { useLogsWorkbench } from '../src/features/logs/use-logs-workbench'
+import { useTransactionDetails } from '../src/features/logs/use-transaction-details'
 import { useCapabilityStore } from '../src/stores/capability-store'
 import { useSessionStore } from '../src/stores/session-store'
 
@@ -307,4 +308,56 @@ test('a legacy response without an explicit anchor disables history loading', as
   expect(workbench.canLoadOlderLogs).toBe(false)
   await act(async () => workbench.loadOlderRuntimeLogs())
   expect(requests).toHaveLength(0)
+})
+
+test('transaction countdown rechecks a given expiry once even if the server clock lags', async () => {
+  let now = Date.parse('2026-12-20T00:00:00Z')
+  const clock = spyOn(Date, 'now').mockImplementation(() => now)
+  let tick: () => void = () => {}
+  const interval = spyOn(browser, 'setInterval').mockImplementation((callback, ms) => {
+    if (ms === 1000) tick = callback as () => void
+    return 1 as never
+  })
+  const expires_at = new Date(now + 2000).toISOString()
+  let reads = 0
+  let value!: ReturnType<typeof useTransactionDetails>
+  function TransactionHarness() {
+    value = useTransactionDetails()
+    return null
+  }
+  axios.defaults.adapter = async (config) => {
+    expect(config.url).toBe('/observability/transaction-details')
+    expect(config.method).toBe('get')
+    reads++
+    return {
+      config,
+      status: 200,
+      statusText: 'OK',
+      headers: {},
+      data: { enabled: true, effective: false, expires_at },
+    }
+  }
+  try {
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <TransactionHarness />
+        </QueryClientProvider>,
+      ),
+    )
+    expect(value.remaining).toBe(2)
+    now += 1000
+    await act(async () => tick())
+    expect(value.remaining).toBe(1)
+    expect(reads).toBe(1)
+    now += 1000
+    await act(async () => tick())
+    await act(async () => tick())
+    expect(reads).toBe(2)
+    expect(value.query.data?.enabled).toBe(true)
+    expect(value.remaining).toBe(0)
+  } finally {
+    clock.mockRestore()
+    interval.mockRestore()
+  }
 })

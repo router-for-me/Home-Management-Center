@@ -12,6 +12,7 @@ export type CapabilityKey =
   | 'usageCredentialHealth'
   | 'usageRealtime'
   | 'usageTokenBreakdownV2'
+  | 'usageSessionTree'
   | 'requestEvents'
   | 'requestEventDetails'
   | 'requestEventExport'
@@ -47,7 +48,16 @@ export type ManagementServerInfo = {
   homeBuildDate?: string
 }
 
+export type SessionTreeDeclaration =
+  | 'enabled'
+  | 'disabled'
+  | 'absent'
+  | 'forbidden'
+  | 'unavailable'
+  | 'invalid'
+
 export type CapabilityProbeResult = {
+  sessionTreeDeclaration: SessionTreeDeclaration
   capabilities: CapabilityMap
   runtimeMode: RuntimeMode
   serverInfo: ManagementServerInfo

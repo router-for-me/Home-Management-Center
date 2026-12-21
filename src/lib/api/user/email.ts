@@ -1,4 +1,4 @@
-import { type UserAccount, normalizeUserAccount } from '@/lib/api/user/auth'
+import { type UserAccount, fetchUserMe, normalizeUserAccount } from '@/lib/api/user/auth'
 import { type UserSessionInput, createUserClient, toUserApiError } from '@/lib/api/user/client'
 
 type UnknownRecord = Record<string, unknown>
@@ -17,6 +17,34 @@ export async function updateUserEmail(
     const response = await client.put<unknown>('/email', { email: email.trim() })
     const record = isRecord(response.data) ? response.data : {}
     return normalizeUserAccount(record.user)
+  } catch (error) {
+    throw toUserApiError(error)
+  }
+}
+
+export async function unlinkUserEmail(
+  session: Required<Pick<UserSessionInput, 'token'>> & UserSessionInput,
+) {
+  try {
+    const { data } = await createUserClient(session).delete<unknown>('/email')
+    const user = isRecord(data) && isRecord(data.user) ? data.user : null
+    const account =
+      user &&
+      isRecord(user.email_status) &&
+      user.email_status.configured === false &&
+      user.id != null
+        ? normalizeUserAccount(user)
+        : await fetchUserMe(session)
+    const raw = isRecord(account.raw) ? account.raw : null
+    if (
+      account.id === null ||
+      !raw ||
+      !isRecord(raw.email_status) ||
+      raw.email_status.configured !== false ||
+      account.emailStatus.configured
+    )
+      throw new Error('email_update_unconfirmed')
+    return account
   } catch (error) {
     throw toUserApiError(error)
   }

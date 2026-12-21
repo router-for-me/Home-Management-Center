@@ -336,6 +336,39 @@ export async function createAccessGroupDetail(
   await client.post(detailPath(kind), toDetailPayload(kind, input))
 }
 
+export type BindingChange = {
+  detail: AccessGroupDetailResource
+  targetId: string
+  channels: number[]
+}
+export async function updateAccessGroupDetail(
+  session: ManagementSessionInput,
+  { detail, targetId, channels }: BindingChange,
+) {
+  if (!detail.numericId || !Number.isSafeInteger(detail.numericId) || detail.numericId < 1)
+    throw new Error('invalid_binding')
+  const model = detail.kind === 'model'
+  const ids = [...new Set(channels)].sort((a, b) => a - b)
+  if (model ? ids.some((id) => !Number.isSafeInteger(id) || id < 1) : !targetId.trim())
+    throw new Error('invalid_binding')
+  const { data } = await createManagementClient(session).patch<unknown>(
+    detailPath(detail.kind) + '/' + detail.numericId,
+    model ? { channels: ids } : { auth_id: targetId.trim() },
+  )
+  const row = toRecord(toRecord(data)[detail.kind + '_group_detail'])
+  const saved = normalizeDetail(detail.kind, row, 0)
+  if (
+    saved.numericId !== detail.numericId ||
+    saved.groupId !== detail.groupId ||
+    saved.targetId !== (model ? detail.targetId : targetId.trim()) ||
+    (model &&
+      (!Object.hasOwn(row, 'channels') ||
+        saved.channels.sort((a, b) => a - b).join(',') !== ids.join(',')))
+  )
+    throw new Error('binding_not_confirmed')
+  return saved
+}
+
 export async function deleteAccessGroupDetail(
   session: ManagementSessionInput,
   detail: AccessGroupDetailResource,

@@ -112,6 +112,7 @@ import type {
   AccessGroupResource,
 } from '@/lib/api/management/access-groups'
 import type { AccessKeyResource } from '@/lib/api/management/access-keys'
+import { operationErrorKey } from '@/lib/api/management/operation'
 import {
   type UserApiFieldError,
   type UserFormInput,
@@ -145,7 +146,12 @@ type SheetMode =
   | { type: 'key-edit'; key: AccessKeyResource }
   | { type: 'group-create'; kind: AccessGroupKind }
   | { type: 'group-edit'; group: AccessGroupResource }
-  | { type: 'detail-create'; kind: AccessGroupKind; groupId?: number }
+  | {
+      type: 'detail-create'
+      kind: AccessGroupKind
+      groupId?: number
+      editing?: AccessGroupDetailResource
+    }
 type PendingDelete =
   | { type: 'user'; user: UserResource }
   | { type: 'key'; key: AccessKeyResource }
@@ -546,6 +552,7 @@ function AccessGroupsUnsupportedState() {
 }
 
 function UserForm({
+  multiplierSupported,
   mode,
   user,
   periodLimitsSupported,
@@ -558,6 +565,7 @@ function UserForm({
   periodLimitsSupported: boolean
   mutating: boolean
   onCancel: () => void
+  multiplierSupported: boolean
   onSubmit: (input: UserFormInput) => Promise<void>
 }) {
   const { t } = useTranslation()
@@ -567,6 +575,9 @@ function UserForm({
   const [credits, setCredits] = useState(() =>
     initialEditUser ? String(initialEditUser.credits) : '0',
   )
+  const [customRate, setCustomRate] = useState(initialEditUser?.billingMultiplier != null)
+  const [rate, setRate] = useState(String(initialEditUser?.billingMultiplier ?? 1))
+  const invalidRate = customRate && (!rate.trim() || !Number.isFinite(+rate) || +rate < 0)
   const [creditsUnlimited, setCreditsUnlimited] = useState(
     () => initialEditUser?.creditsUnlimited ?? false,
   )
@@ -591,6 +602,8 @@ function UserForm({
     setFieldErrors([])
     setUsername(editUser ? editUser.username : '')
     setPassword('')
+    setCustomRate(editUser?.billingMultiplier != null)
+    setRate(String(editUser?.billingMultiplier ?? 1))
     setCredits(editUser ? String(editUser.credits) : '0')
     setCreditsUnlimited(editUser?.creditsUnlimited ?? false)
     setTimezone(editUser?.periodLimits.timezone || defaultUserPeriodTimezone)
@@ -620,6 +633,10 @@ function UserForm({
       return
     }
 
+    if (multiplierSupported && invalidRate) {
+      setLocalError(t('userRate.invalid'))
+      return
+    }
     const numericCredits = Number(credits)
     if (!Number.isFinite(numericCredits) || numericCredits < 0) {
       setLocalError(t('usersPage.form.validation.creditsInvalid'))
@@ -680,12 +697,27 @@ function UserForm({
       setLocalError(null)
       setFieldErrors([])
       await onSubmit({
+        billingMultiplier: !multiplierSupported
+          ? undefined
+          : customRate
+            ? Number(rate)
+            : initialEditUser?.billingMultiplier != null
+              ? null
+              : undefined,
         username: trimmedUsername,
         password: password.trim() || undefined,
         credits: numericCredits,
         periodLimits,
       })
     } catch (error) {
+      if (error instanceof Error && error.message === 'multiplier_unconfirmed') {
+        setLocalError(t('userRate.unconfirmed'))
+        return
+      }
+      if (getUserApiFieldErrors(error).some((e) => e.field === 'billing_multiplier')) {
+        setLocalError(t('userRate.invalid'))
+        return
+      }
       const apiFieldErrors = mapUserFormFieldErrors(t, getUserApiFieldErrors(error))
       setFieldErrors(apiFieldErrors)
       const hasAnchored = apiFieldErrors.some((fieldError) => fieldError.anchor !== null)
@@ -745,6 +777,32 @@ function UserForm({
               : t('usersPage.form.creditsHint')}
           </span>
         </label>
+        {multiplierSupported ? (
+          <div className="grid gap-2">
+            <label className="flex items-center justify-between gap-3 text-sm font-medium">
+              {t('userRate.title')} · {t(customRate ? 'userRate.custom' : 'userRate.default')}
+              <Switch
+                checked={customRate}
+                onCheckedChange={setCustomRate}
+                disabled={mutating}
+                aria-label={t('userRate.custom')}
+              />
+            </label>
+            {customRate ? (
+              <Input
+                aria-label={t('userRate.title')}
+                min={0}
+                type="number"
+                step="any"
+                disabled={mutating}
+                value={rate}
+                aria-invalid={invalidRate}
+                onChange={(e) => setRate(e.target.value)}
+              />
+            ) : null}
+            <p className="text-muted-foreground text-xs">{t('userRate.hint')}</p>
+          </div>
+        ) : null}
         {periodLimitsSupported ? (
           <div className="grid gap-3 rounded-md border p-4">
             <div className="grid gap-1">
@@ -1510,6 +1568,172 @@ function BindingCandidateMultiSelect({
   )
 }
 
+function BindingEditor({
+  detail,
+  workbench: w,
+  onClose,
+}: {
+  detail: AccessGroupDetailResource
+  workbench: ReturnType<typeof useUserWorkbench>
+  onClose: () => void
+}) {
+  const { t } = useTranslation()
+  const [target, setTarget] = useState(detail.targetId)
+  const [ids, setIds] = useState(detail.channels)
+  const [inherit, setInherit] = useState(!ids.length)
+  const [confirm, setConfirm] = useState(false)
+  const [error, setError] = useState('')
+  const model = detail.kind === 'model'
+  const groups = w.groups?.channelGroups ?? []
+  const live = (model ? w.groups?.modelGroupDetails : w.groups?.channelGroupDetails)?.find(
+    (row) => row.numericId === detail.numericId,
+  )
+  const changed =
+    !live ||
+    live.groupId !== detail.groupId ||
+    live.targetId !== detail.targetId ||
+    live.channels.join() !== detail.channels.join()
+  const channels = inherit ? [] : ids
+  const taken = new Set(
+    w.groups?.channelGroupDetails
+      .filter((row) => row.groupId === detail.groupId)
+      .map((row) => row.targetId),
+  )
+  const options = w.credentialCandidates.filter(
+    (c) => !c.disabled && !c.unavailable && !taken.has(c.authId),
+  )
+  const describe = (values: number[]) =>
+    groupListLabel(groups, values, t('usersPage.groups.detailChannelsInherit'))
+  const invalid =
+    changed ||
+    w.mutating ||
+    !detail.numericId ||
+    (model
+      ? !w.capabilities.modelChannelBindings ||
+        (!inherit && !ids.length) ||
+        (channels.length === detail.channels.length &&
+          channels.every((id) => detail.channels.includes(id)))
+      : !options.some((c) => c.authId === target))
+  const save = async () => {
+    if (invalid) return
+    setError('')
+    try {
+      await w.updateGroupDetail({ detail, targetId: target, channels })
+      onClose()
+    } catch (e) {
+      setConfirm(false)
+      setError(t(operationErrorKey(e, true)))
+    }
+  }
+  const summary =
+    (model ? detail.targetId + ' · ' + describe(detail.channels) : detail.targetId) +
+    ' → ' +
+    (model ? describe(channels) : target)
+  return (
+    <DrawerScaffoldForm
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (!invalid) setConfirm(true)
+      }}
+    >
+      <DrawerScaffoldBody className="grid gap-4">
+        <p className="text-sm font-medium wrap-anywhere">
+          {groupLabel(model ? (w.groups?.modelGroups ?? []) : groups, detail.groupId)} ·{' '}
+          {detail.targetId}
+        </p>
+        {model ? (
+          <>
+            <label className="flex items-center gap-2 text-sm">
+              <Switch checked={inherit} onCheckedChange={setInherit} />
+              {t('usersPage.groups.detailChannelsInherit')}
+            </label>
+            {!inherit ? (
+              <GroupCheckboxList
+                label={t('usersPage.groups.detailChannels')}
+                emptyLabel={t('usersPage.groups.channelEmpty')}
+                groups={groups}
+                selected={ids}
+                onToggle={(id) =>
+                  setIds((prev) =>
+                    prev.includes(id) ? prev.filter((v) => v !== id) : [...prev, id],
+                  )
+                }
+                hint={t('usersPage.groups.detailChannelsHint')}
+              />
+            ) : null}
+          </>
+        ) : w.credentialCandidatesPending ? (
+          <p>{t('operationState.loading')}</p>
+        ) : w.credentialCandidatesError ? (
+          <Button
+            variant="outline"
+            type="button"
+            onClick={() => void w.refetchCredentialCandidates()}
+          >
+            {t('operationState.retry')}
+          </Button>
+        ) : options.length ? (
+          <label className={fieldClassName}>
+            <span>{t('usersPage.groups.credential')}</span>
+            <Select value={target} onValueChange={setTarget}>
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={detail.targetId} disabled>
+                  {detail.targetId}
+                </SelectItem>
+                {options.map((c) => (
+                  <SelectItem key={c.id} value={c.authId}>
+                    {c.label} · {c.authId}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </label>
+        ) : (
+          <p>{t('operationState.empty')}</p>
+        )}
+        {changed || error ? (
+          <p role="alert" className="text-destructive text-sm">
+            {changed ? t('permissionChanges.bindingStale') : error}
+          </p>
+        ) : null}
+      </DrawerScaffoldBody>
+      <DrawerScaffoldFooter>
+        <Button type="button" variant="outline" onClick={onClose} disabled={w.mutating}>
+          {t('common.cancel')}
+        </Button>
+        <Button type="submit" disabled={invalid}>
+          {t('usersPage.actions.save')}
+        </Button>
+      </DrawerScaffoldFooter>
+      <AlertDialog open={confirm} onOpenChange={setConfirm}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('bindingEdit.title')}</AlertDialogTitle>
+            <AlertDialogDescription className="wrap-anywhere">
+              {summary} · {t('bindingEdit.help')} {model ? t('permissionChanges.limits') : null}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={w.mutating}>{t('common.cancel')}</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={invalid}
+              onClick={(e) => {
+                e.preventDefault()
+                void save()
+              }}
+            >
+              {t('operationState.confirm')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </DrawerScaffoldForm>
+  )
+}
+
 function GroupDetailForm({
   kind,
   groups,
@@ -2001,12 +2225,24 @@ function UserDetailContent({
             ['updatedAt', formatOptionalTime(user.updatedAt, t('usersPage.status.notReturned'))],
             ['deletedAt', formatOptionalTime(user.deletedAt, t('usersPage.status.notDeleted'))],
             ['credits', formatCreditAmount(user.credits)],
+            ...(user.billingMultiplier === undefined
+              ? []
+              : [
+                  [
+                    'billingMultiplier',
+                    user.billingMultiplier === null
+                      ? t('userRate.default')
+                      : '×' + user.billingMultiplier,
+                  ],
+                ]),
             ['mfa', user.mfaConfigured ? t('common.enabled') : t('common.disabled')],
             ['passkeyCount', formatNumber(user.passkeyCount)],
           ].map(([key, value]) => (
             <div key={key} className="rounded-md border px-3 py-2.5">
               <dt className="text-muted-foreground text-xs">
-                {t(`usersPage.detail.fields.${key}`)}
+                {key === 'billingMultiplier'
+                  ? t('userRate.title')
+                  : t(`usersPage.detail.fields.${key}`)}
               </dt>
               <dd className="mt-1 break-words">{value}</dd>
             </div>
@@ -2670,6 +2906,7 @@ function GroupsTable({
   onEditGroup,
   onDeleteGroup,
   onAddDetail,
+  onEditDetail,
   onDeleteDetail,
 }: {
   kind: AccessGroupKind
@@ -2681,6 +2918,7 @@ function GroupsTable({
   onEditGroup: (group: AccessGroupResource) => void
   onDeleteGroup: (group: AccessGroupResource) => void
   onAddDetail: (group: AccessGroupResource) => void
+  onEditDetail: (detail: AccessGroupDetailResource) => void
   onDeleteDetail: (detail: AccessGroupDetailResource) => void
 }) {
   const { t } = useTranslation()
@@ -2778,6 +3016,7 @@ function GroupsTable({
               groupDetails={groupDetails}
               channelGroups={channelGroups}
               channelBindingsSupported={channelBindingsSupported}
+              onEditDetail={onEditDetail}
               onDeleteDetail={onDeleteDetail}
             />
           </div>
@@ -3058,7 +3297,8 @@ export function UsersWorkbenchPage() {
   const [pendingPeriodReset, setPendingPeriodReset] = useState<UserResource | null>(null)
   const loadCredentialCandidates =
     sheetMode?.type === 'detail-create' && sheetMode.kind === 'channel'
-  const loadModelCandidates = sheetMode?.type === 'detail-create' && sheetMode.kind === 'model'
+  const loadModelCandidates =
+    sheetMode?.type === 'detail-create' && sheetMode.kind === 'model' && !sheetMode.editing
   const loadPeriodLimits = sheetMode?.type === 'user-detail'
   const selectedUserId =
     sheetMode?.type === 'user-detail' || sheetMode?.type === 'user-edit' ? sheetMode.user.id : null
@@ -3235,7 +3475,9 @@ export function UsersWorkbenchPage() {
                   : sheetMode?.type === 'group-edit'
                     ? t(`usersPage.groups.${sheetMode.group.kind}EditTitle`)
                     : sheetMode?.type === 'detail-create'
-                      ? t(`usersPage.groups.${sheetMode.kind}BindingTitle`)
+                      ? sheetMode.editing
+                        ? t('bindingEdit.title')
+                        : t(`usersPage.groups.${sheetMode.kind}BindingTitle`)
                       : ''
   const sheetDescription =
     sheetMode?.type === 'user-create'
@@ -3261,9 +3503,11 @@ export function UsersWorkbenchPage() {
                       ? t('usersPage.sheet.channelGroupEditDescription')
                       : t('usersPage.sheet.modelGroupEditDescription')
                     : sheetMode?.type === 'detail-create'
-                      ? sheetMode.kind === 'channel'
-                        ? t('usersPage.sheet.channelBindingDescription')
-                        : t('usersPage.sheet.modelBindingDescription')
+                      ? sheetMode.editing
+                        ? t('bindingEdit.help')
+                        : sheetMode.kind === 'channel'
+                          ? t('usersPage.sheet.channelBindingDescription')
+                          : t('usersPage.sheet.modelBindingDescription')
                       : ''
   const pendingBalanceTargetCount = pendingBalanceOperation?.targets.length ?? 0
   const pendingBalanceTargetLabel =
@@ -3488,6 +3732,14 @@ export function UsersWorkbenchPage() {
                       groupId: group.numericId,
                     })
                   }
+                  onEditDetail={(detail) =>
+                    setSheetMode({
+                      type: 'detail-create',
+                      kind: detail.kind,
+                      groupId: detail.groupId,
+                      editing: detail,
+                    })
+                  }
                   onDeleteDetail={(detail) => setPendingDelete({ type: 'detail', detail })}
                 />
               </div>
@@ -3520,6 +3772,14 @@ export function UsersWorkbenchPage() {
                   onAddDetail={(group) =>
                     setSheetMode({ type: 'detail-create', kind: 'model', groupId: group.numericId })
                   }
+                  onEditDetail={(detail) =>
+                    setSheetMode({
+                      type: 'detail-create',
+                      kind: detail.kind,
+                      groupId: detail.groupId,
+                      editing: detail,
+                    })
+                  }
                   onDeleteDetail={(detail) => setPendingDelete({ type: 'detail', detail })}
                 />
               </div>
@@ -3538,6 +3798,11 @@ export function UsersWorkbenchPage() {
           </DrawerScaffoldHeader>
           {sheetMode?.type === 'user-create' || sheetMode?.type === 'user-edit' ? (
             <UserForm
+              multiplierSupported={
+                sheetMode.type === 'user-edit'
+                  ? sheetMode.user.billingMultiplier !== undefined
+                  : !users.length || users.some((u) => u.billingMultiplier !== undefined)
+              }
               mode={sheetMode.type === 'user-create' ? 'create' : 'edit'}
               user={sheetMode.type === 'user-edit' ? sheetMode.user : null}
               periodLimitsSupported={workbench.capabilities.userPeriodLimits}
@@ -3620,6 +3885,13 @@ export function UsersWorkbenchPage() {
                 }
                 closeSheet()
               }}
+            />
+          ) : sheetMode?.type === 'detail-create' && sheetMode.editing ? (
+            <BindingEditor
+              key={sheetMode.editing.kind + sheetMode.editing.id}
+              detail={sheetMode.editing}
+              workbench={workbench}
+              onClose={closeSheet}
             />
           ) : sheetMode?.type === 'detail-create' ? (
             <GroupDetailForm

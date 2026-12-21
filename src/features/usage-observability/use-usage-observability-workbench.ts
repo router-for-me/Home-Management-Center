@@ -5,9 +5,11 @@ import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query'
 import { getAdaptiveRefreshInterval } from '@/features/observability/live-refresh'
 import { useLiveRefresh } from '@/features/observability/use-live-refresh'
 import { useManagementSession } from '@/features/observability/use-management-session'
+import { useRecordScope } from '@/features/observability/use-record-scope'
 import { useLocalStoragePreference } from '@/hooks/use-local-storage-preference'
 import { usePersistentPagination } from '@/hooks/use-persistent-pagination'
 import { downloadRequestLogById, toLogsApiError } from '@/lib/api/management/logs'
+import type { SessionScope } from '@/lib/api/management/session-filters'
 import {
   type UsageAggregateGroupBy,
   type UsageAggregateMetric,
@@ -82,7 +84,11 @@ function toUsageIssue(scope: UsageLogIssue['scope'], error: Error | null): Usage
   }
 }
 
-export function useUsageObservabilityWorkbench() {
+export function useUsageObservabilityWorkbench({
+  sessionId = '',
+  parentSessionId = '',
+  rootSessionId = '',
+}: SessionScope = {}) {
   const { session, connected, checking, connectedAt, capabilityReady, capabilities, runtimeMode } =
     useManagementSession()
   const scopedCapabilities = {
@@ -97,7 +103,7 @@ export function useUsageObservabilityWorkbench() {
     defaultUsageFilters.range,
     normalizeUsageRange,
   )
-  const [filters, setFilters] = usePersistentPagination<UsageFilters>(
+  const [baseFilters, setFilters] = usePersistentPagination<UsageFilters>(
     uiPreferenceKeys.usageRecordPageSize,
     {
       ...defaultUsageFilters,
@@ -106,6 +112,16 @@ export function useUsageObservabilityWorkbench() {
     recordPageSizeOptions,
   )
 
+  const filters = useMemo(
+    () => ({ ...baseFilters, sessionId, parentSessionId, rootSessionId }),
+    [baseFilters, sessionId, parentSessionId, rootSessionId],
+  )
+  const {
+    selectedId: selectedRecordId,
+    setSelectedId: setSelectedRecordId,
+    sessionActive,
+    keepRecordPage,
+  } = useRecordScope(session.baseUrl, connectedAt, filters, setFilters)
   useEffect(() => {
     const normalizedRange = normalizeUsageRange(filters.range)
     if (normalizedRange) {
@@ -113,7 +129,6 @@ export function useUsageObservabilityWorkbench() {
     }
   }, [filters.range, setStoredRange])
   const [manualRefreshing, setManualRefreshing] = useState(false)
-  const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null)
   const [rankingGroup, setRankingGroup] = useState<UsageAggregateGroupBy>(
     defaultUsageAggregatesQuery.groupBy,
   )
@@ -243,7 +258,7 @@ export function useUsageObservabilityWorkbench() {
       filters,
     ],
     enabled: canQueryScoped && scopedCapabilities.usageRecords,
-    placeholderData: keepPreviousData,
+    placeholderData: keepRecordPage,
     retry: false,
     staleTime: 0,
     refetchOnReconnect: false,
@@ -357,12 +372,12 @@ export function useUsageObservabilityWorkbench() {
       canQueryScoped &&
       dropdownFiltersActive &&
       (scopedCapabilities.usageOverview || scopedCapabilities.usageRecords),
-    placeholderData: keepPreviousData,
+    placeholderData: keepRecordPage,
     retry: false,
     refetchOnReconnect: false,
     queryFn: async () => {
       const [overview, records] = await Promise.allSettled([
-        scopedCapabilities.usageOverview
+        scopedCapabilities.usageOverview && !sessionActive
           ? fetchUsageOverview(session, optionFilters, scopedCapabilities.usageTokenBreakdownV2)
           : Promise.resolve(null),
         scopedCapabilities.usageRecords
@@ -372,6 +387,7 @@ export function useUsageObservabilityWorkbench() {
 
       // Falling back to the narrowed lists is better than emptying the
       // dropdowns, so only a total failure is surfaced as a query error.
+      if (sessionActive && records.status === 'rejected') throw toUsageApiError(records.reason)
       if (overview.status === 'rejected' && records.status === 'rejected') {
         throw toUsageApiError(overview.reason)
       }
@@ -601,9 +617,9 @@ export function useUsageObservabilityWorkbench() {
         filterOptions:
           (dropdownFiltersActive ? filterOptionsQuery.data : null) ??
           deriveUsageFilterOptions({
-            overview: overviewQuery.data ?? null,
+            overview: sessionActive ? null : (overviewQuery.data ?? null),
             records: recordsQuery.data ?? null,
-            credentialUsage,
+            credentialUsage: sessionActive ? null : credentialUsage,
           }),
         issues,
       }
@@ -650,10 +666,11 @@ export function useUsageObservabilityWorkbench() {
     selectedRecordDetail: selectedRecordId ? detailQuery.data : undefined,
     isRecordDetailPending: detailQuery.isPending && Boolean(selectedRecordId),
     recordDetailError: selectedRecordId ? (detailQuery.error?.message ?? null) : null,
+    recordsPending: canQueryScoped && scopedCapabilities.usageRecords && recordsQuery.isPending,
     isPending:
       settingsQuery.isPending ||
       (scopedCapabilities.usageOverview && overviewQuery.isPending) ||
-      (scopedCapabilities.usageRecords && recordsQuery.isPending) ||
+      (!snapshot && scopedCapabilities.usageRecords && recordsQuery.isPending) ||
       (scopedCapabilities.usageAggregates && credentialUsageQuery.isPending),
     isFetching:
       settingsQuery.isFetching ||

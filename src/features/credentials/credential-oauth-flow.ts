@@ -34,3 +34,14 @@ export function resolveCredentialOAuthCallbackState(input: { redirectUrl: string
     return match[1]
   }
 }
+
+export function matchesOAuthSession(
+  expected: string | null | undefined,
+  input: { state: string; redirectUrl: string },
+) {
+  if (!expected) return true
+  const returned = resolveCredentialOAuthCallbackState({ ...input, state: '' })
+  return (
+    (!input.state.trim() || input.state.trim() === expected) && (!returned || returned === expected)
+  )
+}

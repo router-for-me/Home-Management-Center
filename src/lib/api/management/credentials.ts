@@ -122,6 +122,10 @@ export type VertexImportResult = {
 }
 
 export type CredentialResource = {
+  refreshUnsupported?: boolean
+  supportsQuota?: boolean
+  quotaProvider?: string | null
+  quotaPluginId?: string | null
   id: string
   index: number
   identifier: string
@@ -876,6 +880,14 @@ export function normalizeCredentialResource(
 
   return {
     id: `${provider}:${identifier}`,
+    refreshUnsupported:
+      !readBoolean(record, 'use_siwc') &&
+      ['apikey', 'api_key', 'api-key', 'provider_api_key'].includes(
+        (readString(record, 'auth_kind') ?? type).toLowerCase(),
+      ),
+    supportsQuota: readBoolean(record, 'supports_quota'),
+    quotaProvider: readString(record, 'quota_provider'),
+    quotaPluginId: readString(record, 'quota_plugin_id'),
     index,
     identifier,
     name,

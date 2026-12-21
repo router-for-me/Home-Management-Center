@@ -60,6 +60,7 @@ import {
 } from '@/components/ui/table'
 import type { UserApiKeyInput, UserApiKeyResource } from '@/lib/api/user/api-keys'
 import type { UserEmailStatus, UserPasskeyResource } from '@/lib/api/user/auth'
+import { isUserApiError } from '@/lib/api/user/client'
 import { formatCreditAmount } from '@/lib/billing/amount-format'
 import { embeddedEntryLinks } from '@/lib/embedded-entry-links'
 import { cn } from '@/lib/utils'
@@ -70,7 +71,10 @@ import { UserBillingReport } from './user-billing-report'
 import { userSecurityErrorMessage } from './user-security-errors'
 
 type KeySheetMode = { type: 'create' } | { type: 'edit'; resource: UserApiKeyResource }
-type SecurityDeleteTarget = { type: 'totp' } | { type: 'passkey'; passkey: UserPasskeyResource }
+type SecurityDeleteTarget =
+  | { type: 'email' }
+  | { type: 'totp' }
+  | { type: 'passkey'; passkey: UserPasskeyResource }
 
 function formatOptionalTime(value: string | null, fallback: string) {
   if (!value) return fallback
@@ -335,6 +339,7 @@ function SecurityPanel({
   onCreatePasskey,
   onDeletePasskey,
   onRefreshEmailCapability,
+  onUnlinkEmail,
   onUpdateEmail,
   onRequestEmailVerification,
 }: {
@@ -361,6 +366,7 @@ function SecurityPanel({
   onCreatePasskey: (input: { name?: string }) => Promise<unknown>
   onDeletePasskey: (passkey: UserPasskeyResource) => Promise<unknown>
   onRefreshEmailCapability: () => Promise<unknown>
+  onUnlinkEmail: () => Promise<unknown>
   onUpdateEmail: (email: string) => Promise<unknown>
   onRequestEmailVerification: () => Promise<unknown>
 }) {
@@ -381,7 +387,8 @@ function SecurityPanel({
   const [pendingSecurityDelete, setPendingSecurityDelete] = useState<SecurityDeleteTarget | null>(
     null,
   )
-  const securityDeleting = totpDeleting || passkeyDeleting
+  const securityDeleting =
+    totpDeleting || passkeyDeleting || emailUpdating || emailVerificationRequesting
   const emailMutating = emailUpdating || emailVerificationRequesting
 
   useEffect(() => {
@@ -533,7 +540,14 @@ function SecurityPanel({
 
     try {
       setLocalError(null)
-      if (pendingSecurityDelete.type === 'totp') {
+      if (pendingSecurityDelete.type === 'email') {
+        if (emailMutating) return
+        await onUnlinkEmail()
+        setEmailDraft('')
+        setEmailFieldError(null)
+        setEmailEditing(false)
+        toast.success(t('emailRemoval.done'))
+      } else if (pendingSecurityDelete.type === 'totp') {
         await onDeleteTotp()
         toast.success(t('userWorkspace.toast.totpDeleted'))
       } else {
@@ -542,6 +556,17 @@ function SecurityPanel({
       }
       setPendingSecurityDelete(null)
     } catch (error) {
+      if (pendingSecurityDelete.type === 'email') {
+        setPendingSecurityDelete(null)
+        setLocalError(
+          t(
+            isUserApiError(error) && (error.status === 404 || error.status === 405)
+              ? 'operationState.unsupported'
+              : 'operationState.unconfirmed',
+          ),
+        )
+        return
+      }
       setLocalError(error instanceof Error ? error.message : String(error))
     }
   }
@@ -744,7 +769,7 @@ function SecurityPanel({
               </p>
             </div>
           </div>
-          {!emailCapabilityLoading && !emailCapabilityError ? (
+          {emailStatus.configured || (!emailCapabilityLoading && !emailCapabilityError) ? (
             <span
               className={
                 emailStatus.verified
@@ -763,6 +788,21 @@ function SecurityPanel({
           ) : null}
         </div>
 
+        {emailStatus.configured ? (
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <span className="text-sm font-medium break-all">
+              {emailStatus.masked ?? t('userWorkspace.security.email.title')}
+            </span>
+            <Button
+              type="button"
+              variant="destructiveText"
+              disabled={emailMutating}
+              onClick={() => setPendingSecurityDelete({ type: 'email' })}
+            >
+              {t('emailRemoval.action')}
+            </Button>
+          </div>
+        ) : null}
         {emailCapabilityLoading ? (
           <div className="text-muted-foreground flex items-center gap-2 text-sm" role="status">
             <Loader2 className="size-4 animate-spin" aria-hidden="true" />
@@ -796,13 +836,6 @@ function SecurityPanel({
                   ? t('userWorkspace.security.email.disabled')
                   : t('userWorkspace.security.email.legacy')}
               </p>
-              {emailStatus.configured && emailStatus.masked ? (
-                <p className="text-muted-foreground mt-1">
-                  {t('userWorkspace.security.email.current', {
-                    email: emailStatus.masked,
-                  })}
-                </p>
-              ) : null}
             </div>
           </div>
         ) : emailEditing ? (
@@ -865,9 +898,6 @@ function SecurityPanel({
         ) : (
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0">
-              {emailStatus.configured && emailStatus.masked ? (
-                <p className="font-medium break-all">{emailStatus.masked}</p>
-              ) : null}
               <p className="text-muted-foreground text-sm leading-6">
                 {emailStatus.verified
                   ? t('userWorkspace.security.email.verifiedDescription')
@@ -1004,15 +1034,24 @@ function SecurityPanel({
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>{t('userWorkspace.security.delete.title')}</AlertDialogTitle>
+            <AlertDialogTitle>
+              {t(
+                pendingSecurityDelete?.type === 'email'
+                  ? 'emailRemoval.action'
+                  : 'userWorkspace.security.delete.title',
+              )}
+            </AlertDialogTitle>
             <AlertDialogDescription>
-              {pendingSecurityDelete?.type === 'totp'
-                ? t('userWorkspace.security.delete.totp')
-                : pendingSecurityDelete?.type === 'passkey'
-                  ? t('userWorkspace.security.delete.passkey', {
-                      name: pendingSecurityDelete.passkey.name || pendingSecurityDelete.passkey.id,
-                    })
-                  : null}
+              {pendingSecurityDelete?.type === 'email'
+                ? t('emailRemoval.warning', { email: emailStatus.masked ?? '' })
+                : pendingSecurityDelete?.type === 'totp'
+                  ? t('userWorkspace.security.delete.totp')
+                  : pendingSecurityDelete?.type === 'passkey'
+                    ? t('userWorkspace.security.delete.passkey', {
+                        name:
+                          pendingSecurityDelete.passkey.name || pendingSecurityDelete.passkey.id,
+                      })
+                    : null}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -1028,7 +1067,11 @@ function SecurityPanel({
               {securityDeleting ? (
                 <Loader2 className="size-4 animate-spin" aria-hidden="true" />
               ) : null}
-              {t('userWorkspace.security.delete.action')}
+              {t(
+                pendingSecurityDelete?.type === 'email'
+                  ? 'emailRemoval.action'
+                  : 'userWorkspace.security.delete.action',
+              )}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -1189,6 +1232,7 @@ export function UserWorkspacePage() {
             </div>
 
             <SecurityPanel
+              key={user.id}
               totpEnabled={user.totpEnabled}
               passkeyCount={user.passkeyCount}
               setup={workbench.totpSetup}
@@ -1216,6 +1260,7 @@ export function UserWorkspacePage() {
               onRefreshEmailCapability={async () => {
                 await workbench.refreshUserCapabilities()
               }}
+              onUnlinkEmail={workbench.unlinkEmail}
               onUpdateEmail={workbench.updateEmail}
               onRequestEmailVerification={workbench.requestEmailVerification}
             />
