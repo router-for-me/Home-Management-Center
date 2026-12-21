@@ -41,7 +41,8 @@ test.each([
     const capabilities = useCapabilityStore.getState()
     const probe = spyOn(managementProbe, 'probeManagementRuntime').mockResolvedValue({
       capabilities: capabilities.capabilities,
-      runtimeMode: 'home',
+      sessionTreeDeclaration: 'absent',
+      runtimeMode: 'home-standalone',
       serverInfo: {},
       probedAt: new Date().toISOString(),
     })

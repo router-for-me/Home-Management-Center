@@ -206,8 +206,9 @@ export function AppShell({ children }: AppShellProps) {
   const commandPaletteOpen = useConsoleUiStore((state) => state.commandPaletteOpen)
   const setCommandPaletteOpen = useConsoleUiStore((state) => state.setCommandPaletteOpen)
   const openCommandPalette = useConsoleUiStore((state) => state.openCommandPalette)
+  const sectionPath = pathname.startsWith('/admin/sessions/') ? '/admin/usage' : pathname
   const currentItem =
-    navigationItems.find((item) => pathname.startsWith(item.to)) ?? navigationItems[0]
+    navigationItems.find((item) => sectionPath.startsWith(item.to)) ?? navigationItems[0]
 
   return (
     /*
@@ -275,7 +276,7 @@ export function AppShell({ children }: AppShellProps) {
                 <SidebarMenu className="gap-0.5">
                   {group.items.map((item) => {
                     const Icon = item.icon
-                    const isActive = pathname.startsWith(item.to)
+                    const isActive = sectionPath.startsWith(item.to)
                     const itemLabel = t(item.labelKey)
 
                     return (

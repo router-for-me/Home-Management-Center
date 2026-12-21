@@ -10,6 +10,7 @@ import {
   type ProviderId,
   type ProviderModelChannel,
   type ProviderModelDiscoveryInput,
+  ProviderModesUnconfirmed,
   type ProviderResource,
   createProviderResource,
   deleteProviderResource,
@@ -42,7 +43,7 @@ function useManagementSession() {
 }
 
 function toError(error: unknown) {
-  if (error instanceof ConfigEditConflict) return error
+  if (error instanceof ConfigEditConflict || error instanceof ProviderModesUnconfirmed) return error
   const apiError = toManagementApiError(error)
   return new Error(apiError.message, { cause: error })
 }
@@ -99,17 +100,21 @@ export function useProviderWorkbench(modelDefinitionChannel?: ProviderModelChann
   const invalidate = async () => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey }),
+      queryClient.invalidateQueries({ queryKey: modelDefinitionsQueryKey }),
       queryClient.invalidateQueries({
         queryKey: ['management-dashboard-overview', session.baseUrl, connectedAt],
       }),
     ])
   }
 
-  const invalidateOnConflict = async (error: Error) => {
-    if (error instanceof ConfigEditConflict) await invalidate()
+  const invalidateAfterWrite = async (error: Error) => {
+    if (error instanceof ConfigEditConflict || error instanceof ProviderModesUnconfirmed)
+      await invalidate()
   }
 
   const createMutation = useMutation({
+    retry: false,
+    onError: invalidateAfterWrite,
     mutationFn: async ({
       providerId,
       input,
@@ -127,6 +132,7 @@ export function useProviderWorkbench(modelDefinitionChannel?: ProviderModelChann
   })
 
   const updateMutation = useMutation({
+    retry: false,
     mutationFn: async ({
       resource,
       input,
@@ -140,7 +146,7 @@ export function useProviderWorkbench(modelDefinitionChannel?: ProviderModelChann
         throw toError(error)
       }
     },
-    onError: invalidateOnConflict,
+    onError: invalidateAfterWrite,
     onSuccess: invalidate,
   })
 
@@ -169,7 +175,7 @@ export function useProviderWorkbench(modelDefinitionChannel?: ProviderModelChann
         throw toError(error)
       }
     },
-    onError: invalidateOnConflict,
+    onError: invalidateAfterWrite,
     onSuccess: invalidate,
   })
 

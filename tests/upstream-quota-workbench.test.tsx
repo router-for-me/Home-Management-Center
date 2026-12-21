@@ -488,8 +488,10 @@ test('the real credential row hides active collection when the backend capabilit
   })
   await mount()
   await mountAccounts()
-  expect(container.querySelector('tbody button[aria-haspopup="menu"]')).toBeNull()
-  expect(container.querySelector('tbody')?.textContent).not.toContain('Collect quota')
+  const row = container.querySelector('tbody')
+  expect(row?.textContent).toContain('Refresh credential')
+  expect(row?.textContent).not.toContain('Collect quota')
+  expect(row?.querySelector('button[aria-haspopup="menu"]')).toBeTruthy()
 })
 
 test('a late POST response from an old connection cannot show a queued notification', async () => {

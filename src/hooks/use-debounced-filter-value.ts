@@ -45,20 +45,29 @@ export function useDebouncedFilterValue({
     [cancel],
   )
 
+  const reset = useCallback(
+    (nextValue: string) => {
+      cancel()
+      committedRef.current = nextValue
+      write(nextValue)
+    },
+    [cancel, write],
+  )
+
   // A value that moved anywhere else — cleared filters, a switched search
   // field, a restored preference — has to win over the draft. The user's own
   // keystrokes come back through `committedRef`, so they never land here.
   useEffect(() => {
     if (value === committedRef.current) return
-    committedRef.current = value
-    cancel()
-    write(value)
-  }, [cancel, value, write])
+    reset(value)
+  }, [reset, value])
 
   useEffect(() => cancel, [cancel])
 
   return {
     value: draft,
+    /** Discard a draft even if the external filter is already empty. */
+    reset,
     onChange: useCallback(
       (nextValue: string) => {
         write(nextValue)

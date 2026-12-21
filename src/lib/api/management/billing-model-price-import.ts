@@ -10,6 +10,7 @@ import type {
   ModelPriceImportProgress,
   ModelPriceImportSummary,
 } from '../../billing/model-price-import-types'
+import { dimensionKeys } from './advanced-prices'
 import { createManagementClient, toManagementApiError } from './client'
 import type { ManagementSessionInput } from './types'
 
@@ -345,6 +346,24 @@ function assertPreviewPriceEvidence(
     invalidResponse(`row ${row.key} multiplier does not match requested policy`)
   }
 
+  for (const key of dimensionKeys) {
+    const official = row.official[key]
+    const final = row.final[key]
+    // Home rounds optional rates to eight decimals during import.
+    const expected =
+      official == null ? undefined : Math.round(official * row.multiplier * 1e8) / 1e8
+    if (
+      expected === undefined ? final !== undefined : final == null || !numbersEqual(final, expected)
+    ) {
+      invalidResponse(`row ${row.key} final ${key} does not match official price and multiplier`)
+    }
+  }
+  if (
+    Boolean(row.official.pricingExpr) !== Boolean(row.final.pricingExpr) ||
+    (row.multiplier === 1 && row.official.pricingExpr?.trim() !== row.final.pricingExpr?.trim())
+  ) {
+    invalidResponse(`row ${row.key} pricing expression mismatch`)
+  }
   const includeCache = input.policy.includeCachePrices
   const expectedFinal = {
     input: row.official.input * row.multiplier,
@@ -385,15 +404,14 @@ function assertPreviewRowState(row: ModelPriceImportPreviewRow) {
   }
 }
 
-function isAllowedCatalogSourceHostname(hostname: string) {
+function catalogHostMatches(hostname: string, source: ModelPriceImportPreviewInput['source']) {
+  if (hostname === 'models.dev' || hostname.endsWith('.models.dev'))
+    return source === 'auto' || source === 'models.dev'
+  if (hostname === 'openrouter.ai' || hostname.endsWith('.openrouter.ai'))
+    return source === 'auto' || source === 'openrouter'
   return (
-    hostname === 'models.dev' ||
-    hostname.endsWith('.models.dev') ||
-    hostname === 'openrouter.ai' ||
-    hostname.endsWith('.openrouter.ai') ||
-    hostname === 'raw.githubusercontent.com' ||
-    hostname === 'github.com' ||
-    hostname === 'catalog.json'
+    (source === 'auto' || source === 'litellm') &&
+    (hostname === 'raw.githubusercontent.com' || hostname === 'github.com')
   )
 }
 
@@ -458,17 +476,28 @@ export function normalizeModelPriceImportPreview(
   if (sourceUrls.length === 0) {
     invalidResponse('source_url is empty')
   }
-  for (const rawUrl of sourceUrls) {
-    let sourceUrl: URL
-    try {
-      sourceUrl = new URL(rawUrl)
-    } catch (error) {
-      invalidResponse('source_url is not a valid URL', error)
+  const source = input.source ?? 'models.dev'
+  if (parsed.data.source !== source) invalidResponse('catalog source mismatch')
+  if (input.catalogJson !== undefined) {
+    if (parsed.data.source_url !== 'inline://' + (input.source ?? 'models.dev'))
+      invalidResponse('inline catalog source mismatch')
+  } else
+    for (const rawUrl of sourceUrls) {
+      let sourceUrl: URL
+      try {
+        sourceUrl = new URL(rawUrl)
+      } catch (error) {
+        invalidResponse('source_url is not a valid URL', error)
+      }
+      if (
+        sourceUrl.protocol !== 'https:' ||
+        sourceUrl.username ||
+        sourceUrl.password ||
+        !catalogHostMatches(sourceUrl.hostname, source)
+      ) {
+        invalidResponse('source_url is not from a supported catalog source')
+      }
     }
-    if (!isAllowedCatalogSourceHostname(sourceUrl.hostname)) {
-      invalidResponse('source_url is not from a supported catalog source')
-    }
-  }
 
   for (const row of rows) {
     const identity = targetIdentity(row.provider, row.model)
@@ -775,6 +804,7 @@ export function toModelPriceImportPreviewPayload(input: ModelPriceImportPreviewI
     input.targets.map(({ provider, model }) => targetIdentity(provider, model)),
   )
   return {
+    ...(input.catalogJson === undefined ? {} : { catalog_json: input.catalogJson }),
     source: input.source ?? 'models.dev',
     targets: input.targets.map((target) => ({
       provider: target.provider,
@@ -815,16 +845,32 @@ export function toModelPriceImportPreviewPayload(input: ModelPriceImportPreviewI
   }
 }
 
+export const catalogRequestLimit = 16 * 1024 * 1024
+export function parseLocalCatalog(text: string) {
+  let data: unknown
+  try {
+    data = JSON.parse(text)
+  } catch {
+    return null
+  }
+  return data && typeof data === 'object' && !Array.isArray(data) && Object.keys(data).length > 0
+    ? (data as Record<string, unknown>)
+    : null
+}
+
 export async function previewModelPriceImport(
   session: ManagementSessionInput,
   input: ModelPriceImportPreviewInput,
 ) {
   const client = createManagementClient(session)
+  const payload = toModelPriceImportPreviewPayload(input)
+  if (
+    input.catalogJson !== undefined &&
+    new TextEncoder().encode(JSON.stringify(payload)).length > catalogRequestLimit
+  )
+    throw new Error('catalog_size')
   try {
-    const response = await client.post<unknown>(
-      '/billing/model-prices/import/preview',
-      toModelPriceImportPreviewPayload(input),
-    )
+    const response = await client.post<unknown>('/billing/model-prices/import/preview', payload)
     return normalizeModelPriceImportPreview(response.data, input)
   } catch (error) {
     throw classifyError(error)

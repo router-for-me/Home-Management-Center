@@ -103,6 +103,13 @@ function countColumns(src: string, flags: string[]) {
 
 const files = sourceFiles().map((path) => ({ path, src: readFileSync(path, 'utf8') }))
 
+test('sticky action headers and body cells use their respective table backgrounds', () => {
+  for (const { path, src } of files) {
+    expect(src, path).not.toMatch(/<TableHead\b[^>]*\btable-sticky-action-cell\b/)
+    expect(src, path).not.toMatch(/<TableCell\b[^>]*\btable-sticky-action-head\b/)
+  }
+})
+
 /*
  * These two build their headers by mapping a column list the user can edit, so the
  * column count is a runtime value and counting literals in the source cannot balance

@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { hashKey, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import {
   getAdaptiveRefreshInterval,
@@ -9,6 +9,7 @@ import {
 import type { StagedRefresh } from '@/features/observability/live-refresh'
 import { useLiveRefresh } from '@/features/observability/use-live-refresh'
 import { useManagementSession } from '@/features/observability/use-management-session'
+import { useRecordScope } from '@/features/observability/use-record-scope'
 import { useLocalStoragePreference } from '@/hooks/use-local-storage-preference'
 import { usePersistentPagination } from '@/hooks/use-persistent-pagination'
 import { downloadRequestLogById, toLogsApiError } from '@/lib/api/management/logs'
@@ -29,6 +30,7 @@ import type {
   RequestEventStatusFilter,
   RequestEventsPage,
 } from '@/lib/api/management/request-events'
+import type { SessionScope } from '@/lib/api/management/session-filters'
 import { applyFilterPatch } from '@/lib/filter-patch'
 import { createChoicePreferenceNormalizer, uiPreferenceKeys } from '@/lib/ui-preferences'
 
@@ -65,6 +67,9 @@ const requestEventOptionFilterKeys = new Set<keyof RequestEventFilters>([
   'customTo',
   'search',
   'requestId',
+  'sessionId',
+  'parentSessionId',
+  'rootSessionId',
   'eventType',
   'status',
   'statusCode',
@@ -89,7 +94,11 @@ function getClearedFilters(limit: number): RequestEventFilters {
   }
 }
 
-export function useRequestEventsWorkbench() {
+export function useRequestEventsWorkbench({
+  sessionId = '',
+  parentSessionId = '',
+  rootSessionId = '',
+}: SessionScope = {}) {
   const queryClient = useQueryClient()
   const { session, connected, checking, connectedAt, capabilityReady, capabilities, runtimeMode } =
     useManagementSession()
@@ -103,7 +112,7 @@ export function useRequestEventsWorkbench() {
     defaultRequestEventFilters.sort,
     normalizeRequestEventSort,
   )
-  const [filters, setFilters] = usePersistentPagination<RequestEventFilters>(
+  const [baseFilters, setFilters] = usePersistentPagination<RequestEventFilters>(
     uiPreferenceKeys.requestEventPageSize,
     {
       ...defaultRequestEventFilters,
@@ -113,6 +122,15 @@ export function useRequestEventsWorkbench() {
     requestEventPageSizeOptions,
   )
 
+  const filters = useMemo(
+    () => ({ ...baseFilters, sessionId, parentSessionId, rootSessionId }),
+    [baseFilters, sessionId, parentSessionId, rootSessionId],
+  )
+  const {
+    selectedId: selectedEventId,
+    setSelectedId: setSelectedEventId,
+    keepRecordPage,
+  } = useRecordScope(session.baseUrl, connectedAt, filters, setFilters)
   useEffect(() => {
     const normalizedRange = normalizeRequestEventRange(filters.range)
     if (normalizedRange) {
@@ -126,8 +144,9 @@ export function useRequestEventsWorkbench() {
       setStoredSort(normalizedSort)
     }
   }, [filters.sort, setStoredSort])
-  const [selectedEventId, setSelectedEventId] = useState<string | null>(null)
-  const [pendingEvents, setPendingEvents] = useState<StagedRefresh<RequestEventsPage> | null>(null)
+  const [stagedEvents, setPendingEvents] = useState<
+    (StagedRefresh<RequestEventsPage> & { origin: string }) | null
+  >(null)
 
   // Query keys are compared by value, so this stays cached while the user
   // switches dropdown filters — those are excluded from the option scope.
@@ -170,10 +189,13 @@ export function useRequestEventsWorkbench() {
     filters,
   ] as const
 
+  const origin = hashKey(eventsQueryKey)
+  const pendingEvents = stagedEvents?.origin === origin ? stagedEvents : null
+
   const eventsQuery = useQuery({
     queryKey: eventsQueryKey,
     enabled: canQueryEvents,
-    placeholderData: keepPreviousData,
+    placeholderData: keepRecordPage,
     retry: false,
     refetchOnReconnect: false,
     queryFn: async () => {
@@ -232,7 +254,10 @@ export function useRequestEventsWorkbench() {
     }
     const accepted = eventsQuery.data
     const incoming = liveEventsQuery.data
-    if (!accepted || !incoming || eventsQuery.isPlaceholderData) return
+    if (!accepted || !incoming || eventsQuery.isPlaceholderData) {
+      setPendingEvents(null)
+      return
+    }
 
     const staged = getStagedItemCount(
       accepted.items,
@@ -244,8 +269,9 @@ export function useRequestEventsWorkbench() {
       setPendingEvents(null)
       return
     }
-    setPendingEvents({ data: incoming, ...staged })
+    setPendingEvents({ data: incoming, origin, ...staged })
   }, [
+    origin,
     eventsQuery.data,
     eventsQuery.isPlaceholderData,
     filters.limit,
@@ -268,7 +294,7 @@ export function useRequestEventsWorkbench() {
       optionFilters,
     ],
     enabled: canQueryEvents,
-    placeholderData: keepPreviousData,
+    placeholderData: keepRecordPage,
     retry: false,
     refetchOnReconnect: false,
     queryFn: async () => {
@@ -393,7 +419,7 @@ export function useRequestEventsWorkbench() {
     canRefresh: canQueryEvents,
     selectedEventDetail: detailQuery.data ?? null,
     selectedEventId,
-    isPending: eventsQuery.isPending,
+    isPending: canQueryEvents && eventsQuery.isPending,
     isFetching: eventsQuery.isFetching || filterOptionsQuery.isFetching,
     eventsUpdatedAt:
       eventsQuery.dataUpdatedAt > 0 ? new Date(eventsQuery.dataUpdatedAt).toISOString() : null,
@@ -412,7 +438,8 @@ export function useRequestEventsWorkbench() {
       const eventsRefresh = eventsQuery.refetch()
       void Promise.allSettled([eventsRefresh, filterOptionsQuery.refetch()])
       void eventsRefresh.then((result) => {
-        if (result.isSuccess) setPendingEvents(null)
+        if (result.isSuccess)
+          setPendingEvents((current) => (current?.origin === origin ? null : current))
       })
     },
     liveRefresh,
@@ -423,9 +450,9 @@ export function useRequestEventsWorkbench() {
     pendingEventCount: pendingEvents?.count ?? 0,
     pendingEventsTruncated: pendingEvents?.truncated ?? false,
     acceptPendingEvents: () => {
-      if (!pendingEvents) return
-      queryClient.setQueryData(eventsQueryKey, pendingEvents.data)
-      setPendingEvents(null)
+      if (!stagedEvents || stagedEvents.origin !== origin) return
+      queryClient.setQueryData(eventsQueryKey, stagedEvents.data)
+      setPendingEvents((current) => (current === stagedEvents ? null : current))
     },
     updateFilters,
     setLimit,

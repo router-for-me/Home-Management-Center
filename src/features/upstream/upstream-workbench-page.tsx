@@ -60,7 +60,8 @@ export function UpstreamWorkbenchPage({
     useIsFetching({ queryKey: ['management-credentials'] }) +
     useIsFetching({ queryKey: ['management-providers'] }) +
     useIsFetching({ queryKey: ['upstream-quota-snapshot'] })
-  const syncing = quotaSyncing || fetchingCount > 0
+  const syncing =
+    quotaSyncing || quota.collectingAll || quota.collectingIds.size > 0 || fetchingCount > 0
 
   const handleSync = async () => {
     setQuotaSyncing(true)
@@ -198,7 +199,7 @@ export function UpstreamWorkbenchPage({
             quotaMap={quota.map}
             quotaRecollectAvailable={quota.capabilities.quotaRecollect}
             quotaCollectingIds={quota.collectingIds}
-            quotaSyncing={quotaSyncing}
+            quotaSyncing={quotaSyncing || quota.collectingAll}
             onCollectQuota={handleCollectCredentialQuota}
             onStatsChange={setAccountsStats}
           />

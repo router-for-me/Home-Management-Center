@@ -10,6 +10,7 @@ import type { ManagementSessionInput, RuntimeMode } from '@/lib/api/management/t
 import { ConfigEditConflict, mergeConfigEdits, sameConfigValue } from './config-edit'
 import { type ProviderConnectionPool, withConnectionPool } from './provider-connection-pool'
 import { isAllModelsRule, readProviderKeyExclusions } from './provider-exclusions'
+import { normalizeThinkingOptions } from './provider-form'
 import {
   createFormState,
   readProviderModels,
@@ -155,6 +156,7 @@ export type ProviderModelEntryInput = {
   outputModalitiesText?: string
   useMaxCompletionTokens?: boolean
   thinkingEnabled?: boolean
+  thinkingModes?: string[]
   thinkingLevels?: string[]
   thinkingMin?: string
   thinkingMax?: string
@@ -239,6 +241,7 @@ export type ProviderModelDefinition = {
   supportedParameters: string[]
   inputModalities: string[]
   outputModalities: string[]
+  thinkingModes: string[]
   thinkingLevels: string[]
   raw: UnknownRecord
 }
@@ -698,7 +701,8 @@ function normalizeProviderModelDefinition(
     supportedParameters: readStringArray(record, 'supported_parameters'),
     inputModalities: readStringArray(record, 'supportedInputModalities'),
     outputModalities: readStringArray(record, 'supportedOutputModalities'),
-    thinkingLevels: readStringArray(thinking, 'levels'),
+    thinkingLevels: normalizeThinkingOptions(thinking?.levels),
+    thinkingModes: normalizeThinkingOptions(thinking?.modes),
     raw: record,
   }
 }
@@ -950,15 +954,14 @@ function buildModelThinkingPayload(
   delete nextThinking.zero_allowed
   delete nextThinking.dynamic_allowed
 
-  if (entry.thinkingLevels !== undefined) {
-    const levels = Array.from(
-      new Set(entry.thinkingLevels.map((level) => level.trim().toLowerCase()).filter(Boolean)),
-    )
-    if (levels.length > 0) {
-      nextThinking.levels = levels
-    } else {
-      delete nextThinking.levels
-    }
+  for (const [key, values] of [
+    ['levels', entry.thinkingLevels],
+    ['modes', entry.thinkingModes],
+  ] as const) {
+    if (values === undefined) continue
+    const normalized = normalizeThinkingOptions(values)
+    if (normalized.length) nextThinking[key] = normalized
+    else delete nextThinking[key]
   }
 
   if (entry.thinkingMin !== undefined) {
@@ -2038,6 +2041,58 @@ export async function testProviderConnectivity(
   throw new Error(`Unsupported provider: ${input.providerId}`)
 }
 
+export class ProviderModesUnconfirmed extends Error {
+  constructor() {
+    super('provider_modes_unconfirmed')
+  }
+}
+
+function providerModes(rows: UnknownRecord[]) {
+  return rows.flatMap((group) =>
+    readProviderModels(group)
+      .map((model) => [model.name, model.alias, model.thinkingModes ?? []] as const)
+      .filter(([, , values]) => values.length),
+  )
+}
+
+// A read adds selectors to groups and keys. Ignore those and the modes
+// being verified, but preserve all other settings, including key overrides.
+function comparableModeEntry(group: UnknownRecord) {
+  function withoutSelectors(row: UnknownRecord) {
+    const copy = { ...row }
+    for (const field of ['id', 'uuid', 'auth_index', 'auth-index']) delete copy[field]
+    return copy
+  }
+  const models = Array.isArray(group.models)
+    ? group.models.map((model: unknown) => {
+        if (!isRecord(model) || !isRecord(model.thinking)) return model
+        const copy = { ...model }
+        const thinking = { ...model.thinking }
+        delete thinking.modes
+        if (Object.keys(thinking).length) copy.thinking = thinking
+        else delete copy.thinking
+        return copy
+      })
+    : group.models
+  return { ...withoutSelectors(group), keys: readGroupKeys(group).map(withoutSelectors), models }
+}
+
+async function saveProviderFamily(
+  client: AxiosInstance,
+  descriptor: ProviderDescriptor,
+  family: UnknownRecord[],
+  next: UnknownRecord[],
+) {
+  const expected = providerModes(next)
+  const changed = !sameConfigValue(providerModes(family), expected)
+  await client.put(descriptor.path, next)
+  if (changed) {
+    const stored = await fetchProviderFamily(client, descriptor).catch(() => null)
+    if (!stored || !sameConfigValue(providerModes(stored), expected))
+      throw new ProviderModesUnconfirmed()
+  }
+}
+
 export async function createProviderResource(
   session: ManagementSessionInput,
   providerId: ProviderId,
@@ -2049,7 +2104,16 @@ export async function createProviderResource(
   // v8 PUT replaces the whole family, so append requires read-modify-write.
   const client = createManagementClient(session)
   const family = await fetchProviderFamily(client, descriptor)
-  await client.put(descriptor.path, [...family, createEntryPayload(descriptor, input)])
+  const entry = createEntryPayload(descriptor, input)
+  // A previous PUT can have succeeded even when the mode readback failed.
+  const modes = providerModes([entry])
+  if (modes.length) {
+    const expected = comparableModeEntry(entry)
+    const matching = family.filter((row) => sameConfigValue(comparableModeEntry(row), expected))
+    if (matching.some((row) => sameConfigValue(providerModes([row]), modes))) return
+    if (matching.length) throw new ConfigEditConflict()
+  }
+  await saveProviderFamily(client, descriptor, family, [...family, entry])
 }
 
 export async function updateProviderResource(
@@ -2066,7 +2130,7 @@ export async function updateProviderResource(
     descriptor.id === 'openaiCompatibility'
       ? replaceCompatibilityGroup(family, descriptor, resource, input)
       : replaceNativeCredential(family, descriptor, resource, input)
-  await client.put(descriptor.path, nextFamily)
+  await saveProviderFamily(client, descriptor, family, nextFamily)
 }
 
 export async function deleteProviderResource(

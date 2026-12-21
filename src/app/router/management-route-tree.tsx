@@ -13,7 +13,10 @@ import { RouteShell } from '@/components/shell/route-shell'
 import { normalizeBillingRouteSearch } from '@/features/billing/billing-model'
 import { normalizeCredentialRouteSearch } from '@/features/credentials/credential-route'
 import { normalizeUpstreamRouteSearch } from '@/features/upstream/upstream-route'
-import { normalizeUsageRouteSearch } from '@/features/usage-observability/usage-route'
+import {
+  normalizeTreeSearch,
+  normalizeUsageRouteSearch,
+} from '@/features/usage-observability/usage-route'
 
 // Every workbench is its own chunk. Loaded statically they all landed in the
 // management entry, so opening the dashboard also downloaded billing, config
@@ -60,7 +63,12 @@ const UsersWorkbenchPage = lazyRouteComponent(
   'UsersWorkbenchPage',
 )
 
-// These two routes read their own search params, so the route component stays
+const SessionTreePage = lazyRouteComponent(
+  () => import('@/features/usage-observability/session-tree-page'),
+  'SessionTreePage',
+)
+
+// These routes read their own search params, so the route component stays
 // local and the page underneath is what gets split. Their loaders warm the
 // chunk so defaultPreload: 'intent' still prefetches on hover.
 const UpstreamWorkbenchPage = lazyRouteComponent(
@@ -218,20 +226,41 @@ const usageRoute = createRoute({
 })
 
 function ManagementUsagePage() {
-  const search = usageRoute.useSearch()
+  const { view, ...scope } = normalizeUsageRouteSearch(usageRoute.useSearch())
   const navigate = usageRoute.useNavigate()
 
   return (
     <Suspense fallback={<RoutePending />}>
       <UsageObservabilityPage
-        view={search.view}
+        view={view}
+        scope={scope}
+        onScopeChange={(next) =>
+          void navigate({ search: { view, ...next }, replace: true, resetScroll: false })
+        }
         onViewChange={(view) =>
           void navigate({
-            search: (previous) => ({ ...previous, view }),
+            search: { view },
             replace: true,
           })
         }
       />
+    </Suspense>
+  )
+}
+
+const sessionsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/admin/sessions/$sessionId',
+  validateSearch: normalizeTreeSearch,
+  loader: () => import('@/features/usage-observability/session-tree-page'),
+  component: ManagementSessionPage,
+})
+function ManagementSessionPage() {
+  const { sessionId } = sessionsRoute.useParams()
+  const { by = 'session' } = sessionsRoute.useSearch()
+  return (
+    <Suspense fallback={<RoutePending />}>
+      <SessionTreePage key={JSON.stringify([by, sessionId])} id={sessionId} by={by} />
     </Suspense>
   )
 }
@@ -274,6 +303,7 @@ export const managementRouteTree = rootRoute.addChildren([
   configRoute,
   pluginsRoute,
   usageRoute,
+  sessionsRoute,
   requestEventsRoute,
   diagnosticsRoute,
   logsRoute,

@@ -109,11 +109,14 @@ import {
   useBillingWorkbench,
 } from '@/features/billing/use-billing-workbench'
 import { usePersistentPagination } from '@/hooks/use-persistent-pagination'
+import { BillingSettingsUnconfirmed } from '@/lib/api/management/billing'
+import type { DiagnosticFilter } from '@/lib/api/management/billing-types'
 import type {
   BalanceRecord,
   BillingFilters,
   BillingPagination,
   BillingServiceTierSource,
+  BillingSettingsUpdate,
   ChargeRecord,
   ModelPrice,
   ModelPriceInput,
@@ -141,6 +144,9 @@ import type {
 import { uiPreferenceKeys } from '@/lib/ui-preferences'
 import { cn } from '@/lib/utils'
 import { useConsoleUiStore } from '@/stores/ui-store'
+
+import { AdvancedPriceEditor, parseAdvancedPrices, priceDraft } from './advanced-prices'
+import { ChargeBreakdown } from './charge-breakdown'
 
 type SheetMode =
   | { type: 'charge-detail'; record: ChargeRecord }
@@ -174,9 +180,22 @@ type ModelPriceDraft = Omit<ModelPriceInput, ModelPriceNumberField | 'serviceTie
 }
 
 function isUnpricedCharge(record: ChargeRecord) {
+  if (record.costDiagnostic != null) return record.costDiagnostic === 'unpriced_model'
   return record.matchedPriceRule?.trim().toLowerCase() === 'default:zero'
 }
 
+function chargeMessage(record: ChargeRecord, t: ReturnType<typeof useTranslation>['t']) {
+  if (isUnpricedCharge(record))
+    return (
+      formatUnpricedChargeMessage(record, t) +
+      (record.hasDiagnostic ? '' : ' · ' + t('billingPage.common.legacy'))
+    )
+  const legacy = record.hasDiagnostic ? '' : ' · ' + t('billingPage.common.legacy')
+  if (record.costDiagnostic === 'zero_price') return t('chargeAudit.zero_price') + legacy
+  if (record.costDiagnostic === 'pricing_expr_error' || record.costBreakdown?.expressionError)
+    return t('chargeAudit.fallback') + legacy
+  return record.costDiagnostic ? record.costDiagnostic + legacy : null
+}
 function formatUnpricedChargeMessage(
   record: Pick<ChargeRecord, 'provider' | 'model'>,
   t: ReturnType<typeof useTranslation>['t'],
@@ -884,7 +903,7 @@ function ChargeRecordsTab({
             <TableBody>
               {workbench.charges.map((record) => {
                 const unpriced = isUnpricedCharge(record)
-                const unpricedMessage = unpriced ? formatUnpricedChargeMessage(record, t) : null
+                const unpricedMessage = chargeMessage(record, t)
                 return (
                   <TableRow key={record.id} variant="resource">
                     <TableCell>{formatDateTime(record.createdAt, emptyValueText)}</TableCell>
@@ -913,7 +932,11 @@ function ChargeRecordsTab({
                       )}
                     >
                       <div className="inline-flex items-center gap-1">
-                        <span>{formatSignedDetailedCreditAmount(-Math.abs(record.amount))}</span>
+                        <span>
+                          {record.amount === null
+                            ? t('emptyValue.notRecorded')
+                            : formatSignedDetailedCreditAmount(-Math.abs(record.amount))}
+                        </span>
                         {unpricedMessage ? (
                           <Tooltip>
                             <TooltipTrigger asChild>
@@ -942,7 +965,11 @@ function ChargeRecordsTab({
                     </TableCell>
                     {showSecondary ? (
                       <TableCell className="tabular-nums">
-                        {formatCreditAmount(record.balanceAfter)}
+                        {record.balanceAfter === null ? (
+                          <EmptyValue />
+                        ) : (
+                          formatCreditAmount(record.balanceAfter)
+                        )}
                       </TableCell>
                     ) : null}
                     <TableCell className="table-sticky-action-cell table-action-column-1 text-right transition-colors">
@@ -1153,13 +1180,27 @@ function ModelPricesTab({
   const [tierFilter, setTierFilter] = useState('all')
   const [sourceFilter, setSourceFilter] = useState<'all' | ModelPriceSource>('all')
   const [stateFilter, setStateFilter] = useState<'all' | 'enabled' | 'disabled'>('all')
-  const savedModelSource = workbench.billingSettings?.modelSource ?? 'request'
-  const savedTierSource = workbench.billingSettings?.serviceTierSource ?? 'request'
-  const savedPublicModelPricing = workbench.billingSettings?.publicModelPricing ?? false
+  const [baseline, setBaseline] = useState(workbench.billingSettings)
+  const [allowUnpriced, setAllowUnpriced] = useState<boolean>()
+  const saved = tierPolicyDialogOpen ? baseline : workbench.billingSettings
+  const canChangeUnpriced =
+    typeof saved?.allowUnpricedModels === 'boolean' && workbench.dispatchSupport !== 'storageOnly'
+  const unpricedDirty =
+    canChangeUnpriced && allowUnpriced !== undefined && allowUnpriced !== saved?.allowUnpricedModels
+  const turningOff = unpricedDirty && !allowUnpriced
+  const changedElsewhere =
+    tierPolicyDialogOpen &&
+    (
+      ['modelSource', 'serviceTierSource', 'publicModelPricing', 'allowUnpricedModels'] as const
+    ).some((key) => saved?.[key] !== workbench.billingSettings?.[key])
+  const savedModelSource = saved?.modelSource ?? 'request'
+  const savedTierSource = saved?.serviceTierSource ?? 'request'
+  const savedPublicModelPricing = saved?.publicModelPricing ?? false
   const modelSourceDirty = modelSourceDraft !== savedModelSource
   const tierSourceDirty = tierSourceDraft !== savedTierSource
   const publicModelPricingDirty = publicModelPricingDraft !== savedPublicModelPricing
-  const settingsDirty = modelSourceDirty || tierSourceDirty || publicModelPricingDirty
+  const settingsDirty =
+    unpricedDirty || modelSourceDirty || tierSourceDirty || publicModelPricingDirty
   const responseTierDiagnosticsUnavailable =
     Boolean(workbench.billingTierDiagnosticsError) ||
     workbench.billingTierDiagnostics?.supported === false ||
@@ -1193,39 +1234,53 @@ function ModelPricesTab({
     [priceSearch, sourceFilter, stateFilter, tierFilter, workbench.modelPrices],
   )
 
-  useEffect(() => {
-    setModelSourceDraft(savedModelSource)
-    setTierSourceDraft(savedTierSource)
-    setPublicModelPricingDraft(savedPublicModelPricing)
-    setSettingsError(null)
-  }, [savedModelSource, savedTierSource, savedPublicModelPricing])
-
   const saveTierSource = async () => {
+    if (changedElsewhere || workbench.billingSettingsFetching || workbench.mutating) return
     setSettingsError(null)
+    const update: BillingSettingsUpdate = {
+      ...(modelSourceDirty ? { modelSource: modelSourceDraft } : {}),
+      ...(tierSourceDirty ? { serviceTierSource: tierSourceDraft } : {}),
+      ...(publicModelPricingDirty ? { publicModelPricing: publicModelPricingDraft } : {}),
+      ...(unpricedDirty ? { allowUnpricedModels: allowUnpriced } : {}),
+    }
     try {
-      await workbench.updateBillingSettings({
-        modelSource: modelSourceDraft,
-        serviceTierSource: tierSourceDraft,
-        publicModelPricing: publicModelPricingDraft,
-      })
+      await workbench.updateBillingSettings(update)
       toast.success(t('billingPage.settings.saved'))
       setTierPolicyDialogOpen(false)
       setConfirmTierSourceChange(false)
     } catch (error) {
-      const message = error instanceof Error ? error.message : t('billingPage.toast.actionFailed')
+      let message = error instanceof Error ? error.message : t('billingPage.toast.actionFailed')
+      if (error instanceof BillingSettingsUnconfirmed) {
+        const labels = {
+          modelSource: t('billingPage.settings.modelSource'),
+          serviceTierSource: t('billingPage.settings.serviceTierSource'),
+          publicModelPricing: t('billingPage.settings.publicModelPricing'),
+          allowUnpricedModels: t('pricingPolicy.title'),
+          reportTimezone: 'report_timezone',
+        }
+        message = t('pricingPolicy.unconfirmed', {
+          fields: error.fields.map((field) => labels[field]).join(' · '),
+        })
+        // Advance only the confirmed parts of this draft. An unrelated update
+        // must still trigger the stale settings warning.
+        const confirmed = { ...update }
+        for (const key of error.fields) delete confirmed[key]
+        setBaseline((previous) => previous && { ...previous, ...confirmed })
+        setConfirmTierSourceChange(false)
+      }
       setSettingsError(message)
       toast.error(message)
     }
   }
 
+  const confirmTier =
+    tierSourceDirty &&
+    tierSourceDraft === 'response' &&
+    (responseTierDiagnosticsUnavailable ||
+      (workbench.billingTierDiagnostics?.supported &&
+        workbench.billingTierDiagnostics.fallbackRequests > 0))
   const requestTierSourceSave = () => {
-    if (
-      tierSourceDirty &&
-      tierSourceDraft === 'response' &&
-      (responseTierDiagnosticsUnavailable ||
-        (workbench.billingTierDiagnostics?.supported &&
-          workbench.billingTierDiagnostics.fallbackRequests > 0))
-    ) {
+    if (turningOff || confirmTier) {
       setConfirmTierSourceChange(true)
       return
     }
@@ -1312,13 +1367,21 @@ function ModelPricesTab({
               </p>
             </div>
           </div>
-          {supportsRuleScopes && workbench.billingSettings?.supported ? (
+          {workbench.billingSettings?.supported &&
+          (supportsRuleScopes || workbench.billingSettings.allowUnpricedModels !== undefined) ? (
             <Button
               type="button"
               variant="outline"
               className="shrink-0"
-              disabled={workbench.billingSettingsLoading || Boolean(workbench.billingSettingsError)}
+              disabled={
+                workbench.billingSettingsFetching ||
+                workbench.mutating ||
+                Boolean(workbench.billingSettingsError)
+              }
               onClick={() => {
+                setBaseline(workbench.billingSettings)
+                setPublicModelPricingDraft(savedPublicModelPricing)
+                setAllowUnpriced(saved?.allowUnpricedModels ?? undefined)
                 setModelSourceDraft(savedModelSource)
                 setTierSourceDraft(savedTierSource)
                 setSettingsError(null)
@@ -1667,6 +1730,36 @@ function ModelPricesTab({
               </RadioGroup>
             </div>
 
+            <div className="border-border flex items-start justify-between gap-3 rounded-md border p-3">
+              <div className="grid min-w-0 gap-1">
+                <span className="text-sm font-medium">{t('pricingPolicy.title')}</span>
+                <p className="text-muted-foreground text-xs leading-5">
+                  {t(
+                    saved?.allowUnpricedModels === null
+                      ? 'operationState.invalid'
+                      : saved?.allowUnpricedModels === undefined
+                        ? 'operationState.unsupported'
+                        : workbench.dispatchSupport === 'storageOnly'
+                          ? 'pricingPolicy.upgrade'
+                          : allowUnpriced
+                            ? 'pricingPolicy.allow'
+                            : 'pricingPolicy.restrict',
+                  )}
+                </p>
+                {canChangeUnpriced && workbench.dispatchSupport === 'unknown' ? (
+                  <p className="text-warning-foreground text-xs">{t('pricingPolicy.unknown')}</p>
+                ) : null}
+              </div>
+              {typeof saved?.allowUnpricedModels === 'boolean' ? (
+                <Switch
+                  checked={allowUnpriced ?? saved.allowUnpricedModels}
+                  disabled={!canChangeUnpriced || workbench.mutating}
+                  onCheckedChange={setAllowUnpriced}
+                  aria-label={t('pricingPolicy.title')}
+                />
+              ) : null}
+            </div>
+
             <div className="border-border flex items-start justify-between gap-3 rounded-md border px-3 py-3">
               <div className="grid min-w-0 gap-1">
                 <span className="text-sm font-medium">
@@ -1732,6 +1825,24 @@ function ModelPricesTab({
               <div className="bg-muted/40 text-meta grid gap-2 rounded-md px-3 py-2" role="status">
                 <p className="text-muted-foreground">{t('billingPage.settings.proposedValue')}</p>
                 <dl className="grid gap-1">
+                  {unpricedDirty ? (
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                      <dt className="text-muted-foreground">{t('pricingPolicy.title')}</dt>
+                      <dd className="font-medium">
+                        {t(allowUnpriced ? 'common.enabled' : 'common.disabled')}
+                      </dd>
+                    </div>
+                  ) : null}
+                  {publicModelPricingDirty ? (
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                      <dt className="text-muted-foreground">
+                        {t('billingPage.settings.publicModelPricing')}
+                      </dt>
+                      <dd className="font-medium">
+                        {t(publicModelPricingDraft ? 'common.enabled' : 'common.disabled')}
+                      </dd>
+                    </div>
+                  ) : null}
                   <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
                     <dt className="text-muted-foreground">
                       {t('billingPage.settings.modelSource')}
@@ -1790,6 +1901,11 @@ function ModelPricesTab({
                 {t('billingPage.settings.diagnosticsUnavailable')}
               </p>
             ) : null}
+            {changedElsewhere ? (
+              <p role="alert" className="text-destructive text-sm">
+                {t('pricingPolicy.stale')}
+              </p>
+            ) : null}
             {settingsError || workbench.billingSettingsError ? (
               <p className="text-destructive text-xs" role="alert">
                 {settingsError || workbench.billingSettingsError}
@@ -1810,7 +1926,10 @@ function ModelPricesTab({
               type="button"
               disabled={
                 workbench.mutating ||
+                workbench.billingSettingsFetching ||
                 !settingsDirty ||
+                changedElsewhere ||
+                Boolean(workbench.billingSettingsError) ||
                 (tierSourceDirty &&
                   tierSourceDraft === 'response' &&
                   workbench.billingTierDiagnosticsFetching)
@@ -1831,20 +1950,34 @@ function ModelPricesTab({
       <AlertDialog open={confirmTierSourceChange} onOpenChange={setConfirmTierSourceChange}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>{t('billingPage.settings.confirmResponseTitle')}</AlertDialogTitle>
+            <AlertDialogTitle>
+              {t(
+                turningOff ? 'pricingPolicy.confirm' : 'billingPage.settings.confirmResponseTitle',
+              )}
+            </AlertDialogTitle>
             <AlertDialogDescription>
-              {responseTierDiagnosticsUnavailable
-                ? t('billingPage.settings.confirmResponseUnknownDescription')
-                : t('billingPage.settings.confirmResponseDescription', {
-                    fallback: workbench.billingTierDiagnostics?.fallbackRequests ?? 0,
-                    total: workbench.billingTierDiagnostics?.eligibleRequests ?? 0,
-                  })}
+              {turningOff ? t('pricingPolicy.restrict') : null}{' '}
+              {confirmTier
+                ? responseTierDiagnosticsUnavailable
+                  ? t('billingPage.settings.confirmResponseUnknownDescription')
+                  : t('billingPage.settings.confirmResponseDescription', {
+                      fallback: workbench.billingTierDiagnostics?.fallbackRequests ?? 0,
+                      total: workbench.billingTierDiagnostics?.eligibleRequests ?? 0,
+                    })
+                : null}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
-            <AlertDialogAction onClick={() => void saveTierSource()}>
-              {t('billingPage.settings.confirmResponseAction')}
+            <AlertDialogAction
+              disabled={changedElsewhere || workbench.mutating || workbench.billingSettingsFetching}
+              onClick={() => void saveTierSource()}
+            >
+              {t(
+                turningOff
+                  ? 'billingPage.common.save'
+                  : 'billingPage.settings.confirmResponseAction',
+              )}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -1855,14 +1988,15 @@ function ModelPricesTab({
 
 function ChargeDetailSheet({ record, users }: { record: ChargeRecord; users: UserResource[] }) {
   const { t } = useTranslation()
-  const unpriced = isUnpricedCharge(record)
-  const unpricedMessage = unpriced ? formatUnpricedChargeMessage(record, t) : null
+  const unpricedMessage = chargeMessage(record, t)
   const copy = (value: string) => {
     void copyText(value).then(() => toast.success(t('billingPage.toast.copied')))
   }
   // Typed rather than inferred: one row now renders a component, and without
   // the annotation the tuple widens enough to let a React element reach copy().
   const rows: Array<[string, ReactNode, boolean]> = [
+    [t('chargeAudit.filter'), record.costDiagnostic, true],
+    [t('chargeAudit.auth'), record.authIndex, true],
     [t('billingPage.chargeDetail.requestId'), record.requestId, true],
     [t('billingPage.chargeDetail.user'), renderChargeUser(record, users), false],
     [t('billingPage.chargeDetail.key'), record.apiKeyMasked || record.apiKeyLabel, true],
@@ -1898,17 +2032,19 @@ function ChargeDetailSheet({ record, users }: { record: ChargeRecord; users: Use
     ],
     [
       t('billingPage.chargeDetail.amount'),
-      formatSignedDetailedCreditAmount(-Math.abs(record.amount)),
+      record.amount === null
+        ? t('emptyValue.notRecorded')
+        : formatSignedDetailedCreditAmount(-Math.abs(record.amount)),
       false,
     ],
     [
       t('billingPage.chargeDetail.balanceBefore'),
-      formatDetailedCreditAmount(record.balanceBefore),
+      record.balanceBefore === null ? null : formatDetailedCreditAmount(record.balanceBefore),
       false,
     ],
     [
       t('billingPage.chargeDetail.balanceAfter'),
-      formatDetailedCreditAmount(record.balanceAfter),
+      record.balanceAfter === null ? null : formatDetailedCreditAmount(record.balanceAfter),
       false,
     ],
     [
@@ -1920,6 +2056,7 @@ function ChargeDetailSheet({ record, users }: { record: ChargeRecord; users: Use
 
   return (
     <DrawerScaffoldBody className="grid gap-5">
+      <ChargeBreakdown record={record} />
       {unpricedMessage ? (
         <div
           className="border-warning/35 bg-warning/12 text-warning-foreground dark:text-warning flex items-start gap-3 rounded-md border px-3 py-2.5 text-sm"
@@ -2114,6 +2251,7 @@ function ModelPriceSheet({
   const { t } = useTranslation()
   const resource = mode.type === 'edit' ? mode.resource : null
   const supportsRuleScopes = (schemaVersion ?? 0) >= 2
+  const [advancedDraft, setAdvancedDraft] = useState(() => priceDraft(resource?.advanced))
   const [input, setInput] = useState<ModelPriceDraft>(() => createModelPriceDraft(resource, target))
   const [contextPreset, setContextPreset] = useState<'base' | 'over272K' | 'custom'>(() =>
     resource?.minInputTokens === 272001
@@ -2185,6 +2323,7 @@ function ModelPriceSheet({
   }, [candidateOptions, modelSearch])
 
   useEffect(() => {
+    setAdvancedDraft(priceDraft(resource?.advanced))
     setInput(createModelPriceDraft(resource, target))
     setContextPreset(
       resource?.minInputTokens === 272001
@@ -2240,7 +2379,13 @@ function ModelPriceSheet({
     setError(null)
     try {
       const { minInputTokens, ...priceValues } = parsedPrices
+      const advanced = parseAdvancedPrices(advancedDraft, resource?.advanced)
+      if (!advanced) {
+        setError(t('advancedPrice.invalid'))
+        return
+      }
       const baseInput = {
+        advanced,
         ...priceValues,
         ...(supportsRuleScopes
           ? {
@@ -2249,7 +2394,7 @@ function ModelPriceSheet({
             }
           : {}),
         enabled: input.enabled,
-        note: input.note?.trim() || undefined,
+        note: input.note?.trim(),
       }
       const inputs =
         mode.type === 'create'
@@ -2274,6 +2419,10 @@ function ModelPriceSheet({
       }
       onSubmitted?.()
     } catch (error) {
+      if (error instanceof Error && error.message === 'price_fields_unconfirmed') {
+        setError(t('advancedPrice.unconfirmed'))
+        return
+      }
       setError(error instanceof Error ? error.message : t('billingPage.toast.actionFailed'))
     }
   }
@@ -2653,6 +2802,12 @@ function ModelPriceSheet({
             ))}
           </div>
         </section>
+        <AdvancedPriceEditor
+          draft={advancedDraft}
+          onChange={setAdvancedDraft}
+          original={resource?.advanced}
+          disabled={mutating}
+        />
         <section className="grid gap-3 rounded-md border px-3 py-3">
           <div>
             <h3 className="text-sm font-semibold">{t('billingPage.prices.form.state')}</h3>
@@ -2744,7 +2899,14 @@ export function BillingWorkbenchPage() {
   const [modelPriceImportApplying, setModelPriceImportApplying] = useState(false)
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null)
   const previousReportTimezoneRef = useRef<string | null>(null)
-  const workbench = useBillingWorkbench(activeTab, filters, chargePagination, balancePagination)
+  const [diagnostic, setDiagnostic] = useState<DiagnosticFilter>('all')
+  const workbench = useBillingWorkbench(
+    activeTab,
+    filters,
+    chargePagination,
+    balancePagination,
+    diagnostic,
+  )
   const targetRules = useMemo(
     () =>
       priceTarget
@@ -3014,12 +3176,40 @@ export function BillingWorkbenchPage() {
         </TabsContent>
         <TabsContent value="charges">
           {!workbench.billingSettingsError ? (
-            <ChargeRecordsTab
-              workbench={workbench}
-              pagination={chargePagination}
-              onPaginationChange={setChargePagination}
-              onView={(record) => setSheetMode({ type: 'charge-detail', record })}
-            />
+            <>
+              <div className="mb-3">
+                <Select
+                  value={diagnostic}
+                  onValueChange={(v) => {
+                    setDiagnostic(v as DiagnosticFilter)
+                    setChargePagination((current) => ({ ...current, offset: 0 }))
+                  }}
+                  disabled={diagnostic === 'all' && workbench.diagnosticUnsupported}
+                >
+                  <SelectTrigger className="w-full sm:w-64" aria-label={t('chargeAudit.filter')}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {['all', 'unpriced_model', 'zero_price', 'any'].map((v) => (
+                      <SelectItem key={v} value={v}>
+                        {t('chargeAudit.' + v)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {workbench.diagnosticUnsupported ? (
+                  <p className="text-muted-foreground text-xs">{t('chargeAudit.legacy')}</p>
+                ) : null}
+              </div>
+              {diagnostic !== 'all' && workbench.diagnosticUnsupported ? null : (
+                <ChargeRecordsTab
+                  workbench={workbench}
+                  pagination={chargePagination}
+                  onPaginationChange={setChargePagination}
+                  onView={(record) => setSheetMode({ type: 'charge-detail', record })}
+                />
+              )}
+            </>
           ) : null}
         </TabsContent>
         <TabsContent value="balanceRecords">

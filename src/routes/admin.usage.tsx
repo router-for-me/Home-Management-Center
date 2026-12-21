@@ -9,15 +9,19 @@ export const Route = createFileRoute('/admin/usage')({
 })
 
 function UsagePage() {
-  const search = Route.useSearch()
+  const { view, ...scope } = normalizeUsageRouteSearch(Route.useSearch())
   const navigate = Route.useNavigate()
 
   return (
     <UsageObservabilityPage
-      view={search.view}
+      view={view}
+      scope={scope}
+      onScopeChange={(next) =>
+        void navigate({ search: { view, ...next }, replace: true, resetScroll: false })
+      }
       onViewChange={(view) =>
         void navigate({
-          search: (previous) => ({ ...previous, view }),
+          search: { view },
           replace: true,
         })
       }
