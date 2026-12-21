@@ -1,9 +1,12 @@
 import axios, { type AxiosAdapter, type AxiosRequestConfig } from 'axios'
 import { afterEach, describe, expect, test } from 'bun:test'
 
+import { ConfigEditConflict } from '../src/lib/api/management/config-edit'
 import { fetchManagementDashboardSnapshot } from '../src/lib/api/management/dashboard'
+import { readProviderModels } from '../src/lib/api/management/provider-form'
 import {
   type ProviderEntryFormInput,
+  ProviderModesUnconfirmed,
   createProviderResource,
   deleteProviderResource,
   fetchProviderDiscoveredModels,
@@ -520,4 +523,116 @@ describe('v8 absent provider families', () => {
       ),
     ).toEqual([])
   })
+})
+
+test('thinking modes are normalized independently and preserve unknown settings across a family edit', async () => {
+  const original = [
+    {
+      keys: [{ id: 'interactions-auth-id', 'api-key': 'AIzaSyTestInteractionsKey' }],
+      models: [
+        {
+          name: 'gemini-2.5-pro',
+          alias: 'gemini-pro',
+          thinking: { levels: ['high'], modes: [' Ultra ', 'ULTRA', 'persistent'], future: 4 },
+        },
+      ],
+    },
+  ]
+  const [model] = readProviderModels(original[0])
+  expect(model.thinkingModes).toEqual(['ultra', 'persistent'])
+  expect(model.thinkingLevels).toEqual(['high'])
+  for (const field of ['thinkingLevels', 'thinkingModes'] as const) {
+    let changed = false
+    const { requests, session } = createManagementAdapter((method, path) => {
+      if (!path.endsWith('/config/api-keys/interactions')) return []
+      if (method === 'PUT') changed = true
+      if (changed) return requests.find((c) => c.method === 'PUT')?.body
+      return original
+    })
+    const snapshot = await fetchProviderSnapshot(session, 'home-cluster')
+    const resource = snapshot.groups.find((g) => g.id === 'interactions')?.resources[0]
+    if (!resource) throw new Error('Expected interactions resource')
+    await updateProviderResource(
+      session,
+      resource,
+      createInteractionsForm({ models: [{ ...model, [field]: [] }] }),
+    )
+    const written = requests.find((c) => c.method === 'PUT')?.body as Array<{
+      models: Array<{ thinking: unknown }>
+    }>
+    expect(written[0].models[0].thinking).toEqual(
+      field === 'thinkingModes'
+        ? { levels: ['high'], future: 4 }
+        : { modes: [' Ultra ', 'ULTRA', 'persistent'], future: 4 },
+    )
+  }
+})
+test('a provider that silently drops submitted modes is reported as unconfirmed', async () => {
+  const { session } = createManagementAdapter(() => [])
+  const model = createInteractionsForm().models[0]
+  await expect(
+    createProviderResource(
+      session,
+      'interactions',
+      createInteractionsForm({
+        models: [
+          { ...model, thinkingEnabled: true, thinkingModes: [' Ultra ', 'ULTRA', 'future'] },
+        ],
+      }),
+    ),
+  ).rejects.toThrow('provider_modes_unconfirmed')
+})
+
+test('a failed provider mode readback cannot append the same entry again on retry', async () => {
+  let family: unknown[] = []
+  let failRead = false
+  const { requests, session } = createManagementAdapter((method) => {
+    if (method === 'PUT') {
+      const written = requests.at(-1)?.body as Array<{ keys: Record<string, unknown>[] }>
+      family = written.map((row) => ({
+        ...row,
+        keys: row.keys.map((key) => ({ ...key, id: 'created-id', auth_index: 'created-id' })),
+      }))
+      failRead = true
+      return {}
+    }
+    if (failRead) {
+      failRead = false
+      throw new Error('offline')
+    }
+    return family
+  })
+  const form = createInteractionsForm()
+  form.models[0] = { ...form.models[0], thinkingEnabled: true, thinkingModes: ['ultra'] }
+  await expect(createProviderResource(session, 'interactions', form)).rejects.toBeInstanceOf(
+    ProviderModesUnconfirmed,
+  )
+  await createProviderResource(session, 'interactions', form)
+  expect(requests.map((r) => r.method)).toEqual(['GET', 'PUT', 'GET', 'GET'])
+  expect(family).toHaveLength(1)
+})
+
+test('a mode stripped by the server does not turn a repeated create into a second key', async () => {
+  let family: unknown[] = []
+  const { requests, session } = createManagementAdapter((method) => {
+    if (method === 'PUT') {
+      const written = requests.at(-1)?.body as Array<{ models: Record<string, unknown>[] }>
+      family = written.map((row) => ({
+        ...row,
+        models: row.models.map((model) => ({ ...model, thinking: {} })),
+      }))
+      return {}
+    }
+    return family
+  })
+  const form = createInteractionsForm()
+  form.models[0] = { ...form.models[0], thinkingEnabled: true, thinkingModes: ['ultra'] }
+  await expect(createProviderResource(session, 'interactions', form)).rejects.toBeInstanceOf(
+    ProviderModesUnconfirmed,
+  )
+  await expect(createProviderResource(session, 'interactions', form)).rejects.toBeInstanceOf(
+    ConfigEditConflict,
+  )
+  expect(requests.filter((r) => r.method === 'PUT')).toHaveLength(1)
+  expect(family).toHaveLength(1)
 })

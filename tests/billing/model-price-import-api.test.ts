@@ -5,6 +5,8 @@ import {
   normalizeModelPriceImportApplyResult,
   normalizeModelPriceImportOperationProgress,
   normalizeModelPriceImportPreview,
+  parseLocalCatalog,
+  previewModelPriceImport,
   toModelPriceImportPreviewPayload,
 } from '../../src/lib/api/management/billing-model-price-import'
 import { createCompatibilityModelPriceImportPreview } from '../../src/lib/billing/model-price-import-preview'
@@ -430,4 +432,65 @@ describe('model price import compatibility preview', () => {
       final: { input: 2, output: 8, cacheRead: 0.2 },
     })
   })
+})
+
+test('local catalog accepts all four exact sources, rejects mixed and stale provenance', () => {
+  for (const source of ['models.dev', 'openrouter', 'litellm', 'auto'] as const) {
+    const catalogJson = { models: { demo: { input: 1 } } }
+    const input = createPreviewInput({ catalogJson, source })
+    expect(toModelPriceImportPreviewPayload(input).catalog_json).toEqual(catalogJson)
+    const response = createPreviewResponse()
+    response.preview.source = source
+    response.preview.source_url = 'inline://' + source
+    expect(normalizeModelPriceImportPreview(response, input).source).toBe(source)
+    expect(() =>
+      normalizeModelPriceImportPreview(response, createPreviewInput({ source })),
+    ).toThrow()
+    for (const url of [
+      'inline://other',
+      'inline://' + source + '/path',
+      'inline://' + source + ',https://models.dev/api.json',
+      'https://models.dev/api.json',
+    ]) {
+      response.preview.source_url = url
+      expect(() => normalizeModelPriceImportPreview(response, input)).toThrow()
+    }
+  }
+})
+test('catalog checks JSON shape and the UTF-8 size of the complete preview payload', async () => {
+  for (const input of ['null', '{}', '[]', '{', '"data"'])
+    expect(parseLocalCatalog(input)).toBeNull()
+  expect(parseLocalCatalog('{"data":[]}')).toEqual({ data: [] })
+  await expect(
+    previewModelPriceImport(
+      { baseUrl: 'https://test.invalid', managementKey: 'fixture' },
+      createPreviewInput({ source: 'auto', catalogJson: { model: '价'.repeat(5592405) } }),
+    ),
+  ).rejects.toThrow('catalog_size')
+})
+
+test('online catalogs enforce the selected format and verify optional dimensions', () => {
+  const response = createPreviewResponse()
+  const urls = {
+    'models.dev': 'https://models.dev/api.json',
+    openrouter: 'https://openrouter.ai/api/v1/models',
+    litellm:
+      'https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json',
+  }
+  for (const source of ['models.dev', 'openrouter', 'litellm', 'auto'] as const) {
+    response.preview.source = source
+    response.preview.source_url = source === 'auto' ? Object.values(urls).join(',') : urls[source]
+    expect(normalizeModelPriceImportPreview(response, createPreviewInput({ source })).source).toBe(
+      source,
+    )
+  }
+  response.preview.source = 'openrouter'
+  response.preview.source_url = urls['models.dev']
+  const input = createPreviewInput({ source: 'openrouter' })
+  expect(() => normalizeModelPriceImportPreview(response, input)).toThrow()
+  response.preview.source_url = urls.openrouter
+  const row = response.preview.rows[0]
+  Object.assign(row.official, { image: 0 })
+  Object.assign(row.final, { image: 10 })
+  expect(() => normalizeModelPriceImportPreview(response, input)).toThrow('final image')
 })

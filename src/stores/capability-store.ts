@@ -6,6 +6,7 @@ import type {
   ManagementApiError,
   ManagementServerInfo,
   RuntimeMode,
+  SessionTreeDeclaration,
 } from '@/lib/api/management/types'
 
 const emptyCapabilities: CapabilityMap = {
@@ -22,6 +23,7 @@ const emptyCapabilities: CapabilityMap = {
   usageCredentialHealth: false,
   usageRealtime: false,
   usageTokenBreakdownV2: false,
+  usageSessionTree: false,
   requestEvents: false,
   requestEventDetails: false,
   requestEventExport: false,
@@ -49,6 +51,8 @@ type CapabilityStatus = 'idle' | 'probing' | 'ready' | 'error'
 
 type CapabilityState = {
   status: CapabilityStatus
+  sessionTreeDeclaration: SessionTreeDeclaration
+  setSessionTreeDeclaration: (declaration: SessionTreeDeclaration) => void
   capabilities: CapabilityMap
   runtimeMode: RuntimeMode
   serverInfo: ManagementServerInfo
@@ -63,6 +67,7 @@ type CapabilityState = {
 
 export const useCapabilityStore = create<CapabilityState>((set) => ({
   status: 'idle',
+  sessionTreeDeclaration: 'absent',
   capabilities: emptyCapabilities,
   runtimeMode: 'unknown',
   serverInfo: {},
@@ -77,11 +82,20 @@ export const useCapabilityStore = create<CapabilityState>((set) => ({
     set({
       status: 'ready',
       capabilities: result.capabilities,
+      sessionTreeDeclaration: result.sessionTreeDeclaration,
       runtimeMode: result.runtimeMode,
       serverInfo: result.serverInfo,
       probedAt: result.probedAt,
       error: null,
     }),
+  setSessionTreeDeclaration: (sessionTreeDeclaration) =>
+    set((state) => ({
+      sessionTreeDeclaration,
+      capabilities: {
+        ...state.capabilities,
+        usageSessionTree: sessionTreeDeclaration === 'enabled',
+      },
+    })),
   setUsageTokenBreakdownV2: (available) =>
     set((state) =>
       state.capabilities.usageTokenBreakdownV2 === available
@@ -101,6 +115,7 @@ export const useCapabilityStore = create<CapabilityState>((set) => ({
   reset: () =>
     set({
       status: 'idle',
+      sessionTreeDeclaration: 'absent',
       capabilities: emptyCapabilities,
       runtimeMode: 'unknown',
       serverInfo: {},

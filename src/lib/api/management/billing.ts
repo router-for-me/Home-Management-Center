@@ -1,5 +1,12 @@
 import axios from 'axios'
 
+import {
+  advancedPayload,
+  checkAdvancedResult,
+  readAdvancedPrices,
+  samePriceField,
+} from './advanced-prices'
+import type { DiagnosticFilter } from './billing-types'
 import type {
   BalanceOperationInput,
   BalanceRecord,
@@ -20,7 +27,8 @@ import type {
   ModelPriceSource,
 } from './billing-types'
 import { createManagementClient, toManagementApiError } from './client'
-import type { ManagementSessionInput } from './types'
+import { normalizeCostBreakdown } from './request-events'
+import type { ManagementServerInfo, ManagementSessionInput } from './types'
 
 type UnknownRecord = Record<string, unknown>
 
@@ -269,14 +277,27 @@ export function normalizePriceSnapshot(value: unknown): ModelPriceSnapshot {
   }
 }
 
-function normalizeChargeRecord(value: unknown, index: number): ChargeRecord {
+export function normalizeChargeRecord(value: unknown, index = 0): ChargeRecord {
   const record = toRecord(value)
+  const hasDiagnostic = typeof record.cost_diagnostic === 'string'
+  const snapshot = toRecord(record.price_snapshot ?? record.priceSnapshot)
   const requestId =
     readString(record, ['request_id', 'requestId']) ??
     readString(record, ['id']) ??
     `charge-${index + 1}`
 
   return {
+    costDiagnostic: hasDiagnostic
+      ? String(record.cost_diagnostic)
+      : readString(snapshot, ['cost_diagnostic']),
+    hasDiagnostic,
+    authIndex: readString(record, ['auth_index']),
+    baseAmount: readNumber(record, ['base_amount']),
+    billingMultiplier: readNumber(record, ['billing_multiplier']),
+    billedCacheReadTokens: readNumber(record, ['billed_cache_read_tokens']),
+    billedCacheWriteTokens: readNumber(record, ['billed_cache_write_tokens']),
+    billedReasoningTokens: readNumber(record, ['billed_reasoning_tokens']),
+    costBreakdown: normalizeCostBreakdown(record.cost_breakdown),
     id: readString(record, ['id']) ?? requestId,
     createdAt: readString(record, ['created_at', 'createdAt', 'time']) ?? '',
     userId: readNumber(record, ['user_id', 'userId']),
@@ -294,9 +315,9 @@ function normalizeChargeRecord(value: unknown, index: number): ChargeRecord {
     cacheTokens: readNumber(record, ['cache_tokens', 'cacheTokens']) ?? 0,
     cacheReadTokens: readNumber(record, ['cache_read_tokens', 'cacheReadTokens']),
     cacheWriteTokens: readNumber(record, ['cache_write_tokens', 'cacheWriteTokens']),
-    amount: readNumber(record, ['amount', 'charge_amount', 'chargeAmount']) ?? 0,
-    balanceBefore: readNumber(record, ['balance_before', 'balanceBefore']) ?? 0,
-    balanceAfter: readNumber(record, ['balance_after', 'balanceAfter']) ?? 0,
+    amount: readNumber(record, ['amount', 'charge_amount', 'chargeAmount']),
+    balanceBefore: readNumber(record, ['balance_before', 'balanceBefore']),
+    balanceAfter: readNumber(record, ['balance_after', 'balanceAfter']),
     matchedPriceRule: readString(record, [
       'matched_price_rule',
       'matchedPriceRule',
@@ -349,6 +370,7 @@ function normalizeModelPrice(value: unknown, index: number): ModelPrice {
       : `price-${index + 1}`
 
   return {
+    advanced: readAdvancedPrices(record),
     id: readString(record, ['id']) ?? naturalId,
     provider,
     model,
@@ -398,6 +420,7 @@ function toBalanceOperationPayload(input: BalanceOperationInput) {
 
 export function toModelPricePayload(input: ModelPriceInput) {
   return {
+    ...advancedPayload(input.advanced),
     provider: input.provider.trim(),
     model: input.model.trim(),
     ...(input.serviceTier === undefined ? {} : { service_tier: input.serviceTier.trim() || '*' }),
@@ -408,7 +431,7 @@ export function toModelPricePayload(input: ModelPriceInput) {
     cache_write_price_per_million: input.cacheWritePricePerMillion,
     request_price: input.requestPrice,
     enabled: input.enabled,
-    note: input.note?.trim() || undefined,
+    note: input.note?.trim(),
     source: input.source,
   }
 }
@@ -432,10 +455,14 @@ export async function fetchChargeRecords(
   session: ManagementSessionInput,
   filters: BillingFilters,
   pagination: BillingPagination,
+  diagnostic: DiagnosticFilter = 'all',
 ) {
   const client = createManagementClient(session)
   const response = await client.get<unknown>('/billing/charges', {
-    params: toBillingQueryParams(filters, pagination),
+    params: {
+      ...toBillingQueryParams(filters, pagination),
+      ...(diagnostic === 'all' ? {} : { cost_diagnostic: diagnostic }),
+    },
   })
 
   return normalizePage(response.data, pagination, normalizeChargeRecord)
@@ -498,11 +525,20 @@ export function normalizeModelPriceListResponse(value: unknown) {
   }
 }
 
+// v1.3.3 persisted the flag but did not run the candidate price check.
+export function unpricedDispatchSupport({ homeCommit, homeVersion }: ManagementServerInfo) {
+  if (homeCommit?.startsWith('63e583b')) return 'verified'
+  if (homeCommit?.startsWith('17e3d83') || /^v?1\.3\.3$/.test(homeVersion ?? ''))
+    return 'storageOnly'
+  return 'unknown'
+}
+
 export async function fetchBillingSettings(
   session: ManagementSessionInput,
+  signal?: AbortSignal,
 ): Promise<BillingSettings> {
   const client = createManagementClient(session)
-  const response = await client.get<unknown>('/billing/settings')
+  const response = await client.get<unknown>('/billing/settings', { signal })
   const record = toRecord(response.data)
   return normalizeBillingSettingsResponse(record, response.data)
 }
@@ -525,8 +561,23 @@ export function normalizeBillingSettingsResponse(
     serviceTierSource: source === 'response' ? 'response' : 'request',
     reportTimezone,
     publicModelPricing,
+    ...(Object.hasOwn(record, 'allow_unpriced_models')
+      ? {
+          allowUnpricedModels:
+            typeof record.allow_unpriced_models === 'boolean' ? record.allow_unpriced_models : null,
+        }
+      : {}),
     supported: true,
     raw,
+  }
+}
+
+export class BillingSettingsUnconfirmed extends Error {
+  constructor(
+    readonly current: BillingSettings,
+    readonly fields: (keyof BillingSettingsUpdate)[],
+  ) {
+    super('billing_settings_unconfirmed')
   }
 }
 
@@ -539,12 +590,26 @@ export async function updateBillingSettings(
     ...(input.modelSource ? { model_source: input.modelSource } : {}),
     ...(input.serviceTierSource ? { service_tier_source: input.serviceTierSource } : {}),
     ...(input.reportTimezone ? { report_timezone: input.reportTimezone.trim() } : {}),
+    ...(input.allowUnpricedModels !== undefined
+      ? { allow_unpriced_models: input.allowUnpricedModels }
+      : {}),
     ...(input.publicModelPricing !== undefined
       ? { public_model_pricing: input.publicModelPricing }
       : {}),
   })
   const record = toRecord(response.data)
-  return normalizeBillingSettingsResponse(record, response.data)
+  const saved = normalizeBillingSettingsResponse(record, response.data)
+  const fields = Object.keys(input) as (keyof BillingSettingsUpdate)[]
+  const mismatches = (value: BillingSettings) =>
+    fields.filter((key) => {
+      const expected = key === 'reportTimezone' ? input.reportTimezone?.trim() : input[key]
+      return expected !== undefined && value[key] !== expected
+    })
+  if (!mismatches(saved).length) return saved
+  const current = await fetchBillingSettings(session)
+  const unconfirmed = mismatches(current)
+  if (unconfirmed.length) throw new BillingSettingsUnconfirmed(current, unconfirmed)
+  return current
 }
 
 export async function fetchBillingTierDiagnostics(
@@ -582,10 +647,24 @@ export async function fetchBillingTierDiagnostics(
 
 export async function createModelPrice(session: ManagementSessionInput, input: ModelPriceInput) {
   const client = createManagementClient(session)
-  const response = await client.post<unknown>('/billing/model-prices', toModelPricePayload(input))
+  const payload = toModelPricePayload(input)
+  const response = await client.post<unknown>('/billing/model-prices', payload)
   const root = toRecord(response.data)
   const resource = isRecord(root.model_price) ? root.model_price : root
+  checkAdvancedResult(resource, payload)
   return readString(resource, ['id'])
+}
+
+export function toModelPricePatch(resource: ModelPrice, input: ModelPriceInput) {
+  const original: Record<string, unknown> = toModelPricePayload({
+    ...resource,
+    note: resource.note ?? '',
+  })
+  return Object.fromEntries(
+    Object.entries(toModelPricePayload(input)).filter(
+      ([key, value]) => value !== undefined && !samePriceField(value, original[key]),
+    ),
+  )
 }
 
 export async function updateModelPrice(
@@ -594,12 +673,15 @@ export async function updateModelPrice(
   input: ModelPriceInput,
 ) {
   const client = createManagementClient(session)
+  const patch = toModelPricePatch(resource, input)
+  if (!Object.keys(patch).length) return resource.id
   const response = await client.patch<unknown>(
     `/billing/model-prices/${encodeURIComponent(resource.id)}`,
-    toModelPricePayload(input),
+    patch,
   )
   const root = toRecord(response.data)
   const updated = isRecord(root.model_price) ? root.model_price : root
+  checkAdvancedResult(updated, patch)
   return readString(updated, ['id']) ?? resource.id
 }
 

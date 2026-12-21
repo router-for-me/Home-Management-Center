@@ -7,6 +7,7 @@ import '@fontsource-variable/inter'
 import { createRoot } from 'react-dom/client'
 
 import { AppProviders } from '@/app/providers/app-providers'
+import { parseRouterSearch } from '@/app/router/parse-search'
 import { initI18n } from '@/lib/i18n/i18n'
 import { shellScrollToTopSelectors } from '@/lib/shell-scroll'
 import { routeTree } from '@/routeTree.gen'
@@ -24,6 +25,7 @@ const queryClient = new QueryClient({
 
 const router = createRouter({
   routeTree,
+  parseSearch: parseRouterSearch,
   context: {
     queryClient,
   },

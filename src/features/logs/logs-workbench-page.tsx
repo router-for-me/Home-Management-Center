@@ -35,6 +35,8 @@ import type { RuntimeLogContext, RuntimeLogSnapshot } from '@/lib/api/management
 import type { CapabilityMap, RuntimeMode } from '@/lib/api/management/types'
 import { cn } from '@/lib/utils'
 
+import { TransactionControl } from './transaction-control'
+
 type LogsPageVerdict = 'ready' | 'partial' | 'disabled' | 'errorFilesOnly' | 'unsupported'
 
 function getLogsPageVerdict({
@@ -126,14 +128,17 @@ function LogsHeader({
       }
       tags={<LogsCapabilityStrip capabilities={capabilities} />}
       actions={
-        <Button variant="outline" disabled={isFetching} onClick={onRefresh}>
-          {isFetching ? (
-            <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-          ) : (
-            <RefreshCw className="size-4" aria-hidden="true" />
-          )}
-          {isFetching ? t('usageLogsPage.actions.syncing') : t('usageLogsPage.actions.refresh')}
-        </Button>
+        <>
+          <TransactionControl />
+          <Button variant="outline" disabled={isFetching} onClick={onRefresh}>
+            {isFetching ? (
+              <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <RefreshCw className="size-4" aria-hidden="true" />
+            )}
+            {isFetching ? t('usageLogsPage.actions.syncing') : t('usageLogsPage.actions.refresh')}
+          </Button>
+        </>
       }
     />
   )

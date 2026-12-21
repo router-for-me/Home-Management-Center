@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 
-import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { useManagementSession } from '@/features/observability/use-management-session'
 import {
@@ -18,6 +18,7 @@ import {
   getUpstreamQuotaCollectionProgress,
   hasNewActiveProbeResult,
 } from './upstream-quota-model'
+import { useQuotaActivity } from './use-quota-activity'
 
 const upstreamQuotaRefreshIntervalMs = 30_000
 const upstreamQuotaCollectionPollIntervalMs = 1_000
@@ -50,6 +51,29 @@ function waitForQuotaPoll(signal: AbortSignal) {
     }, upstreamQuotaCollectionPollIntervalMs)
     signal.addEventListener('abort', abort, { once: true })
   })
+}
+
+export async function followQuotaCollection(
+  signal: AbortSignal,
+  baseline: QuotaCredential | null,
+  accepted: number,
+  read: () => Promise<QuotaCredential>,
+): Promise<CredentialQuotaSyncResult> {
+  for (let poll = 0; poll < upstreamQuotaCollectionMaxPolls; poll += 1) {
+    if (poll > 0) await waitForQuotaPoll(signal)
+    const item = await read()
+    signal.throwIfAborted()
+    const settled =
+      baseline &&
+      (hasNewActiveProbeResult(item, baseline) ||
+        (baseline.collectionStatus === 'collecting' &&
+          item.lastAttemptAt === baseline.lastAttemptAt &&
+          isSettledQuotaEntry(item)))
+    if (settled) return { completion: 'settled', item }
+    if (accepted === 0 && item.collectionStatus !== 'collecting')
+      return { completion: 'not-started', item }
+  }
+  return { completion: 'pending', item: null }
 }
 
 function isSettledQuotaEntry(entry: QuotaCredential) {
@@ -87,7 +111,7 @@ export function useUpstreamQuota() {
       detailsAvailable,
     ],
   )
-  const [collecting, setCollecting] = useState({ scope, ids: new Set<string>() })
+  const activity = useQuotaActivity()
   const [tracked, setTracked] = useState({ scope, ids: [] as string[] })
   const detailKey = (id: string) =>
     ['upstream-quota-credential', session.baseUrl, connectedAt, id] as const
@@ -95,7 +119,6 @@ export function useUpstreamQuota() {
   useEffect(() => {
     const controller = new AbortController()
     scope.controller = controller
-    setCollecting({ scope, ids: new Set() })
     return () => {
       controller.abort()
       for (const id of scope.jobs) {
@@ -169,29 +192,17 @@ export function useUpstreamQuota() {
   const total = query.data?.total ?? listEntries.length
   const truncated = total > listEntries.length
 
-  return {
-    available,
-    detailsAvailable,
-    capabilities,
-    map,
-    entries,
-    total,
-    truncated,
-    collectingIds: collecting.scope === scope ? collecting.ids : new Set<string>(),
-    isPending: query.isPending,
-    isFetching: query.isFetching,
-    isError: query.isError,
-    error: query.error ?? null,
-    refetch: query.refetch,
-    syncCredentialQuota: async (
-      credentialId: string,
-      onQueued?: (result: QuotaCollectResult) => void,
-    ): Promise<CredentialQuotaSyncResult | null> => {
+  type CollectInput = { credentialId: string; onQueued?: (result: QuotaCollectResult) => void }
+  const single = useMutation({
+    ...activity.options,
+    mutationFn: async ({
+      credentialId,
+      onQueued,
+    }: CollectInput): Promise<CredentialQuotaSyncResult | null> => {
       if (!canQuery || !capabilities.quotaRecollect || scope.jobs.has(credentialId)) return null
       const { signal } = scope.controller
       if (signal.aborted) return null
       scope.jobs.add(credentialId)
-      setCollecting({ scope, ids: new Set(scope.jobs) })
       if (detailsAvailable) {
         setTracked((current) => ({
           scope,
@@ -225,34 +236,26 @@ export function useUpstreamQuota() {
           signal.throwIfAborted()
           return { completion: result.accepted > 0 ? 'pending' : 'not-started', item: null }
         }
-        for (let poll = 0; poll < upstreamQuotaCollectionMaxPolls; poll += 1) {
-          if (poll > 0) await waitForQuotaPoll(signal)
-          const item = await queryClient.fetchQuery(detailOptions(credentialId))
-          signal.throwIfAborted()
-          const settled =
-            baseline &&
-            (hasNewActiveProbeResult(item, baseline) ||
-              (baseline.collectionStatus === 'collecting' &&
-                item.lastAttemptAt === baseline.lastAttemptAt &&
-                isSettledQuotaEntry(item)))
-          if (settled) return { completion: 'settled', item }
-          if (result.accepted === 0 && item.collectionStatus !== 'collecting')
-            return { completion: 'not-started', item }
-        }
-        return { completion: 'pending', item: null }
+        return await followQuotaCollection(signal, baseline, result.accepted, () =>
+          queryClient.fetchQuery(detailOptions(credentialId)),
+        )
       } catch (error) {
         if (signal.aborted) return null
         throw toQuotaApiError(error)
       } finally {
         if (!signal.aborted) {
           scope.jobs.delete(credentialId)
-          setCollecting({ scope, ids: new Set(scope.jobs) })
         }
       }
     },
-    syncQuota: async (
-      onQueued?: (result: QuotaCollectResult) => void,
-    ): Promise<UpstreamQuotaSyncResult | null> => {
+  })
+  const batch = useMutation({
+    ...activity.options,
+    mutationFn: async ({
+      onQueued,
+    }: Omit<CollectInput, 'credentialId'> & {
+      credentialId: null
+    }): Promise<UpstreamQuotaSyncResult | null> => {
       if (!canQuery || !capabilities.quotaRecollect) return null
       const { signal } = scope.controller
       try {
@@ -289,6 +292,27 @@ export function useUpstreamQuota() {
         throw toQuotaApiError(error)
       }
     },
+  })
+  return {
+    available,
+    detailsAvailable,
+    capabilities,
+    map,
+    entries,
+    total,
+    truncated,
+    collectingIds: activity.ids,
+    collectingAll: activity.all,
+    isPending: query.isPending,
+    isFetching: query.isFetching,
+    isError: query.isError,
+    error: query.error ?? null,
+    refetch: query.refetch,
+
+    syncCredentialQuota: async (credentialId: string, onQueued?: CollectInput['onQueued']) =>
+      activity.busy(credentialId) ? null : single.mutateAsync({ credentialId, onQueued }),
+    syncQuota: async (onQueued?: CollectInput['onQueued']) =>
+      activity.busy(null) ? null : batch.mutateAsync({ credentialId: null, onQueued }),
   }
 }
 

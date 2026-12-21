@@ -1,4 +1,5 @@
 import {
+  type ComponentProps,
   type Dispatch,
   type ReactNode,
   type SetStateAction,
@@ -106,6 +107,10 @@ import {
 } from '@/lib/api/management/credentials'
 import type { QuotaCredential, QuotaResetCredits, QuotaWindow } from '@/lib/api/management/quota'
 import { cn } from '@/lib/utils'
+
+import { ModelDiagnostics } from './model-diagnostics'
+import { PluginQuotaPanel } from './plugin-quota-panel'
+import { usePluginQuota } from './use-plugin-quota'
 
 export type CredentialDrawerTab =
   | 'overview'
@@ -1835,6 +1840,23 @@ export function UpstreamQuotaDetail({
   )
 }
 
+function QuotaTools(props: ComponentProps<typeof CredentialQuotaTab>) {
+  const actions = usePluginQuota(props.resource)
+  return (
+    <>
+      <PluginQuotaPanel
+        actions={actions}
+        resource={props.resource}
+        disabled={props.mutating || props.quotaCollecting}
+      />
+      <CredentialQuotaTab
+        {...props}
+        mutating={props.mutating || actions.fetch.isPending || actions.reset.isPending}
+      />
+    </>
+  )
+}
+
 function CredentialQuotaTab({
   resource,
   quotaEntry,
@@ -2233,8 +2255,8 @@ export function CredentialDetailDrawer({
             onToggleStatus={onToggleStatus}
           />
         ) : null}
-        {tab === 'quota' ? (
-          <CredentialQuotaTab
+        {tab === 'quota' && open ? (
+          <QuotaTools
             resource={resource}
             quotaEntry={quotaEntry}
             quotaRecollectAvailable={quotaRecollectAvailable}
@@ -2253,6 +2275,9 @@ export function CredentialDetailDrawer({
             summaryStale={concurrencyStale}
             summaryErrorMessage={concurrencyErrorMessage}
           />
+        ) : null}
+        {tab === 'models' && open ? (
+          <ModelDiagnostics key={resource.id} resource={resource} />
         ) : null}
         {tab === 'models' ? (
           <ModelsTab

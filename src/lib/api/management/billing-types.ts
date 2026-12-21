@@ -1,3 +1,6 @@
+import type { AdvancedPrices } from './advanced-prices'
+import type { RequestEventCostBreakdown } from './request-events'
+
 export type BillingDateRange = {
   from: string
   to: string
@@ -71,7 +74,17 @@ export type BillingTokenBuckets = {
   output: number
 }
 
+export type DiagnosticFilter = 'all' | 'unpriced_model' | 'zero_price' | 'any'
 export type ChargeRecord = {
+  costDiagnostic: string | null
+  hasDiagnostic: boolean
+  authIndex: string | null
+  baseAmount: number | null
+  billingMultiplier: number | null
+  billedCacheReadTokens: number | null
+  billedCacheWriteTokens: number | null
+  billedReasoningTokens: number | null
+  costBreakdown: RequestEventCostBreakdown | null
   id: string
   createdAt: string
   userId: number | null
@@ -91,9 +104,9 @@ export type ChargeRecord = {
   // v2 accounting for the charge, in which case clients show cacheTokens.
   cacheReadTokens: number | null
   cacheWriteTokens: number | null
-  amount: number
-  balanceBefore: number
-  balanceAfter: number
+  amount: number | null
+  balanceBefore: number | null
+  balanceAfter: number | null
   matchedPriceRule: string | null
   priceSnapshot: ModelPriceSnapshot
   requestSummary: string | null
@@ -119,6 +132,7 @@ export type BalanceRecord = {
 export type ModelPriceSource = 'manual' | 'default' | 'sync'
 
 export type ModelPrice = {
+  advanced?: AdvancedPrices
   id: string
   provider: string
   model: string
@@ -153,6 +167,7 @@ export type BillingSettings = {
   serviceTierSource: BillingServiceTierSource
   reportTimezone: string
   publicModelPricing?: boolean
+  allowUnpricedModels?: boolean | null
   supported: boolean
   raw: unknown
 }
@@ -162,6 +177,7 @@ export type BillingSettingsUpdate = {
   serviceTierSource?: BillingServiceTierSource
   reportTimezone?: string
   publicModelPricing?: boolean
+  allowUnpricedModels?: boolean
 }
 
 export type BillingTierDiagnostics = {
@@ -194,6 +210,7 @@ export type BalanceOperationInput = {
 }
 
 export type ModelPriceInput = {
+  advanced?: AdvancedPrices
   provider: string
   model: string
   serviceTier?: string

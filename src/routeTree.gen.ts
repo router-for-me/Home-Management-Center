@@ -33,6 +33,7 @@ import { Route as AdminConnectRouteImport } from './routes/admin.connect'
 import { Route as AdminConfigRouteImport } from './routes/admin.config'
 import { Route as AdminBillingRouteImport } from './routes/admin.billing'
 import { Route as AdminAccessKeysRouteImport } from './routes/admin.access-keys'
+import { Route as AdminSessionsSessionIdRouteImport } from './routes/admin.sessions.$sessionId'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -154,6 +155,11 @@ const AdminAccessKeysRoute = AdminAccessKeysRouteImport.update({
   path: '/admin/access-keys',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AdminSessionsSessionIdRoute = AdminSessionsSessionIdRouteImport.update({
+  id: '/admin/sessions/$sessionId',
+  path: '/admin/sessions/$sessionId',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -180,6 +186,7 @@ export interface FileRoutesByFullPath {
   '/user/reset-password': typeof UserResetPasswordRoute
   '/user/verify-email': typeof UserVerifyEmailRoute
   '/user/workspace': typeof UserWorkspaceRoute
+  '/admin/sessions/$sessionId': typeof AdminSessionsSessionIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -206,6 +213,7 @@ export interface FileRoutesByTo {
   '/user/reset-password': typeof UserResetPasswordRoute
   '/user/verify-email': typeof UserVerifyEmailRoute
   '/user/workspace': typeof UserWorkspaceRoute
+  '/admin/sessions/$sessionId': typeof AdminSessionsSessionIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -233,6 +241,7 @@ export interface FileRoutesById {
   '/user/reset-password': typeof UserResetPasswordRoute
   '/user/verify-email': typeof UserVerifyEmailRoute
   '/user/workspace': typeof UserWorkspaceRoute
+  '/admin/sessions/$sessionId': typeof AdminSessionsSessionIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -261,6 +270,7 @@ export interface FileRouteTypes {
     | '/user/reset-password'
     | '/user/verify-email'
     | '/user/workspace'
+    | '/admin/sessions/$sessionId'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -287,6 +297,7 @@ export interface FileRouteTypes {
     | '/user/reset-password'
     | '/user/verify-email'
     | '/user/workspace'
+    | '/admin/sessions/$sessionId'
   id:
     | '__root__'
     | '/'
@@ -313,6 +324,7 @@ export interface FileRouteTypes {
     | '/user/reset-password'
     | '/user/verify-email'
     | '/user/workspace'
+    | '/admin/sessions/$sessionId'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -340,6 +352,7 @@ export interface RootRouteChildren {
   UserResetPasswordRoute: typeof UserResetPasswordRoute
   UserVerifyEmailRoute: typeof UserVerifyEmailRoute
   UserWorkspaceRoute: typeof UserWorkspaceRoute
+  AdminSessionsSessionIdRoute: typeof AdminSessionsSessionIdRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -512,6 +525,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminAccessKeysRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/admin/sessions/$sessionId': {
+      id: '/admin/sessions/$sessionId'
+      path: '/admin/sessions/$sessionId'
+      fullPath: '/admin/sessions/$sessionId'
+      preLoaderRoute: typeof AdminSessionsSessionIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -540,6 +560,7 @@ const rootRouteChildren: RootRouteChildren = {
   UserResetPasswordRoute: UserResetPasswordRoute,
   UserVerifyEmailRoute: UserVerifyEmailRoute,
   UserWorkspaceRoute: UserWorkspaceRoute,
+  AdminSessionsSessionIdRoute: AdminSessionsSessionIdRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

@@ -54,7 +54,13 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { Textarea } from '@/components/ui/textarea'
 import type { BillingModelPriceCandidate } from '@/features/billing/use-billing-workbench'
+import { dimensionKeys } from '@/lib/api/management/advanced-prices'
+import {
+  catalogRequestLimit,
+  parseLocalCatalog,
+} from '@/lib/api/management/billing-model-price-import'
 import { ModelPriceImportError } from '@/lib/api/management/billing-model-price-import'
 import type {
   BillingServiceTierSource,
@@ -115,6 +121,7 @@ type Props = {
   onApplyingChange: (applying: boolean) => void
   onRetryCandidates: () => void
   onPreview: (input: {
+    catalogJson?: Record<string, unknown>
     source?: ModelPriceImportCatalogSource
     targets: ModelPriceImportTarget[]
     overwriteMode: ModelPriceImportOverwriteMode
@@ -311,6 +318,23 @@ function RuleMetadata({
           {t('billingPage.prices.import.fields.source')}{' '}
         </span>
         {row.writeRule.source}
+        {dimensionKeys.map((key) =>
+          row.final?.[key] == null ? null : (
+            <span key={key} className="block">
+              {key === 'image'
+                ? t('advancedPrice.perImage')
+                : key === 'webSearch'
+                  ? t('advancedPrice.perSearch')
+                  : t('requestEventsPage.detail.costBreakdown.' + key)}{' '}
+              · {row.final[key]}
+            </span>
+          ),
+        )}
+        {row.final?.pricingExpr ? (
+          <code className="block max-w-64 wrap-anywhere whitespace-pre-wrap">
+            {row.final.pricingExpr}
+          </code>
+        ) : null}
       </span>
       <span>
         <span className="text-muted-foreground">
@@ -402,6 +426,25 @@ export function ModelPriceImportSheet({
   const initialPreviewSignatureRef = useRef<string | null>(null)
   const previewRequestId = useRef(0)
   const pendingTargetDefaults = useRef(new Set<string>())
+  const [local, setLocal] = useState(false)
+  const [catalogText, setCatalogText] = useState('')
+  const [revision, setRevision] = useState(0)
+  const [fileInfo, setFileInfo] = useState<string | null>(null)
+  const fileRead = useRef(0)
+  const resetCatalog = (text: string) => {
+    fileRead.current++
+    previewRequestId.current++
+    setPreviewLoading(false)
+    setRevision((v) => v + 1)
+    setFileInfo(null)
+    setCatalogText(text)
+    setServerPreview(null)
+    setServerPreviewError(null)
+    setSelection(null)
+    setApplyResult(null)
+    setError(null)
+    setOverwriteAcknowledged(false)
+  }
   const applyResultRef = useRef<HTMLElement | null>(null)
 
   const supportsRuleScopes = (schemaVersion ?? 0) >= 2
@@ -521,7 +564,18 @@ export function ModelPriceImportSheet({
     () => ({ source, targets, overwriteMode, policy, matchOverrides }),
     [matchOverrides, overwriteMode, policy, source, targets],
   )
-  const previewSignature = useMemo(() => JSON.stringify(previewInput), [previewInput])
+  const previewSignature = useMemo(
+    () => JSON.stringify([previewInput, local, revision]),
+    [previewInput, local, revision],
+  )
+  useEffect(() => {
+    if (!local) return
+    previewRequestId.current++
+    setPreviewLoading(false)
+    setSelection(null)
+    setServerPreview(null)
+    setOverwriteAcknowledged(false)
+  }, [previewSignature, local])
 
   const acceptTargetDefaults = useCallback(
     (next: ModelPriceImportPreview, requested: ModelPriceImportTarget[]) => {
@@ -581,7 +635,12 @@ export function ModelPriceImportSheet({
     setServerPreviewError(null)
     setError(null)
     try {
-      const next = await onPreview(previewInput)
+      const catalogJson = local ? parseLocalCatalog(catalogText) : null
+      if (local && !catalogJson) {
+        setError(t('localCatalog.invalid'))
+        return
+      }
+      const next = await onPreview(catalogJson ? { ...previewInput, catalogJson } : previewInput)
       if (requestId !== previewRequestId.current) return
       acceptTargetDefaults(next, previewInput.targets)
       setServerPreview({ data: next, signature: previewSignature, targetSignature })
@@ -591,18 +650,24 @@ export function ModelPriceImportSheet({
       setServerPreviewError({
         signature: previewSignature,
         message:
-          previewFailure instanceof ModelPriceImportError &&
-          previewFailure.code === 'catalog_unavailable'
-            ? t('billingPage.prices.import.catalogFailed')
-            : previewFailure instanceof Error
-              ? previewFailure.message
-              : t('billingPage.prices.import.serverPreviewFailed'),
+          previewFailure instanceof Error && previewFailure.message === 'catalog_size'
+            ? t('localCatalog.limit')
+            : local
+              ? t('localCatalog.rejected')
+              : previewFailure instanceof ModelPriceImportError &&
+                  previewFailure.code === 'catalog_unavailable'
+                ? t('billingPage.prices.import.catalogFailed')
+                : previewFailure instanceof Error
+                  ? previewFailure.message
+                  : t('billingPage.prices.import.serverPreviewFailed'),
       })
     } finally {
       if (requestId === previewRequestId.current) setPreviewLoading(false)
     }
   }, [
     acceptTargetDefaults,
+    local,
+    catalogText,
     serverEnabled,
     onPreview,
     pendingApply,
@@ -619,6 +684,7 @@ export function ModelPriceImportSheet({
     }
     if (
       !serverEnabled ||
+      local ||
       candidatesBusy ||
       candidatesError ||
       pendingApply ||
@@ -633,6 +699,7 @@ export function ModelPriceImportSheet({
     candidatesError,
     serverEnabled,
     pendingApply,
+    local,
     previewSignature,
     requestServerPreview,
     targets.length,
@@ -1157,6 +1224,72 @@ export function ModelPriceImportSheet({
               {t('billingPage.prices.import.targetsHint')}
             </p>
           </div>
+          {serverEnabled ? (
+            <div className="grid gap-2">
+              <label className="flex items-center gap-2 text-sm">
+                <Checkbox
+                  checked={local}
+                  disabled={applying || !!pendingApply}
+                  onCheckedChange={(v) => {
+                    resetCatalog('')
+                    setLocal(v === true)
+                  }}
+                />
+                {t('localCatalog.title')}
+              </label>
+              {local ? (
+                <>
+                  <p className="text-muted-foreground text-xs">{t('localCatalog.help')}</p>
+                  <Input
+                    type="file"
+                    accept=".json,application/json"
+                    aria-label={t('localCatalog.title')}
+                    disabled={applying}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0]
+                      if (!file) return
+                      e.target.value = ''
+                      resetCatalog('')
+                      if (file.size > catalogRequestLimit) {
+                        setError(t('localCatalog.limit'))
+                        return
+                      }
+                      const id = fileRead.current
+                      void file.text().then(
+                        (text) => {
+                          if (id === fileRead.current) {
+                            resetCatalog(text)
+                            setFileInfo(file.name + ' · ' + file.size.toLocaleString() + ' B')
+                          }
+                        },
+                        () => {
+                          if (id === fileRead.current) setError(t('localCatalog.invalid'))
+                        },
+                      )
+                    }}
+                  />
+                  {fileInfo ? (
+                    <p className="text-muted-foreground text-xs wrap-anywhere">{fileInfo}</p>
+                  ) : null}
+                  <Textarea
+                    aria-label={t('localCatalog.paste')}
+                    placeholder={t('localCatalog.paste')}
+                    value={catalogText}
+                    disabled={applying}
+                    onChange={(e) => resetCatalog(e.target.value)}
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={busy || !catalogText.trim() || !targets.length}
+                    onClick={() => void requestServerPreview()}
+                  >
+                    {t('billingPage.prices.import.refreshServerPreview')}
+                  </Button>
+                </>
+              ) : null}
+            </div>
+          ) : null}
           <div className={formGridClassName}>
             {serverEnabled ? (
               <label className="grid gap-1.5 text-xs">
@@ -1840,7 +1973,8 @@ export function ModelPriceImportSheet({
               {t('billingPage.prices.import.selectedOverwriteWarning', {
                 manual: selectedSummary.overwritesManual,
                 default: selectedSummary.overwritesDefault,
-              })}
+              })}{' '}
+              {t('permissionChanges.overwrites')}
             </p>
           ) : null}
 

@@ -4,6 +4,8 @@ import { parseUsageTokenBreakdown } from '@/lib/api/management/usage-logs'
 import type { UsageTokenBreakdown } from '@/lib/api/management/usage-logs'
 import { parseCalendarDate } from '@/lib/date-range'
 
+import { type SessionScope, emptySessionFilters, sessionQueryParams } from './session-filters'
+
 type UnknownRecord = Record<string, unknown>
 
 export type RequestEventStatusFilter = 'all' | 'success' | 'failed'
@@ -28,7 +30,7 @@ export type RequestEventTimeRangePreset =
   | '90d'
   | 'custom'
 
-export type RequestEventFilters = {
+export type RequestEventFilters = SessionScope & {
   range: RequestEventTimeRangePreset
   customFrom: string
   customTo: string
@@ -122,20 +124,22 @@ export type RequestEventError = {
 }
 
 export type RequestEventCostBreakdownItem = {
-  tokens: number
-  pricePerMillion: number
-  cost: number
+  tokens: number | null
+  pricePerMillion: number | null
+  cost: number | null
 }
 
 export type RequestEventCostBreakdown = {
-  request: number
-  surcharges: number
-  baseTotal: number
-  billingMultiplier: number
-  total: number
+  request: number | null
+  surcharges: number | null
+  baseTotal: number | null
+  billingMultiplier: number | null
+  total: number | null
   reasoningEffort: string | null
   reasoningEffortMultiplier: number | null
   pricingExpr: string | null
+  matchedTier: string | null
+  expressionError: boolean
   items: Record<string, RequestEventCostBreakdownItem>
 }
 
@@ -164,6 +168,9 @@ export type RequestEvent = {
   id: string
   timestamp: string
   requestId: string | null
+  sessionId: string | null
+  parentSessionId: string | null
+  rootSessionId: string | null
   upstreamRequestId: string | null
   eventType: string | null
   status: 'success' | 'failed' | 'unknown'
@@ -238,6 +245,7 @@ export const defaultRequestEventFilters: RequestEventFilters = {
   customTo: '',
   search: '',
   requestId: '',
+  ...emptySessionFilters,
   eventType: 'all',
   status: 'all',
   statusCode: 'all',
@@ -269,6 +277,9 @@ export function getRequestEventOptionFilters(filters: RequestEventFilters): Requ
     customTo: filters.customTo,
     search: filters.search,
     requestId: filters.requestId,
+    sessionId: filters.sessionId,
+    parentSessionId: filters.parentSessionId,
+    rootSessionId: filters.rootSessionId,
     credentialId: filters.credentialId,
     authIndex: filters.authIndex,
     user: filters.user,
@@ -478,6 +489,7 @@ function getRequestEventQueryParams(filters: RequestEventFilters, pagination = t
     sort: filters.sort,
     ...(search ? { search } : {}),
     ...(requestId ? { request_id: requestId } : {}),
+    ...sessionQueryParams(filters),
     ...(filters.eventType !== 'all' ? { event_type: filters.eventType } : {}),
     ...(filters.status !== 'all' ? { status: filters.status } : {}),
     ...(filters.statusCode !== 'all' ? { status_code: filters.statusCode } : {}),
@@ -646,30 +658,32 @@ function normalizeError(value: unknown): RequestEventError | null {
   return error
 }
 
-function normalizeCostBreakdown(value: unknown): RequestEventCostBreakdown | null {
+export function normalizeCostBreakdown(value: unknown): RequestEventCostBreakdown | null {
   if (!isRecord(value)) return null
   const rawItems = isRecord(value.items) ? value.items : {}
-  const items: Record<string, RequestEventCostBreakdownItem> = {}
+  const items = Object.create(null) as Record<string, RequestEventCostBreakdownItem>
   for (const [key, itemVal] of Object.entries(rawItems)) {
     if (!isRecord(itemVal)) continue
     items[key] = {
-      tokens: readNumber(itemVal, 'tokens') ?? 0,
-      pricePerMillion: readNumberFromKeys(itemVal, ['price_per_million', 'pricePerMillion']) ?? 0,
-      cost: readNumber(itemVal, 'cost') ?? 0,
+      tokens: readNumber(itemVal, 'tokens'),
+      pricePerMillion: readNumberFromKeys(itemVal, ['price_per_million', 'pricePerMillion']),
+      cost: readNumber(itemVal, 'cost'),
     }
   }
   return {
-    request: readNumber(value, 'request') ?? 0,
-    surcharges: readNumber(value, 'surcharges') ?? 0,
-    baseTotal: readNumberFromKeys(value, ['base_total', 'baseTotal']) ?? 0,
-    billingMultiplier: readNumberFromKeys(value, ['billing_multiplier', 'billingMultiplier']) ?? 1,
-    total: readNumber(value, 'total') ?? 0,
+    request: readNumber(value, 'request'),
+    surcharges: readNumber(value, 'surcharges'),
+    baseTotal: readNumberFromKeys(value, ['base_total', 'baseTotal']),
+    billingMultiplier: readNumberFromKeys(value, ['billing_multiplier', 'billingMultiplier']),
+    total: readNumber(value, 'total'),
     reasoningEffort: readStringFromKeys(value, ['reasoning_effort', 'reasoningEffort']),
     reasoningEffortMultiplier: readNumberFromKeys(value, [
       'reasoning_effort_multiplier',
       'reasoningEffortMultiplier',
     ]),
     pricingExpr: readStringFromKeys(value, ['pricing_expr', 'pricingExpr']),
+    matchedTier: readString(value, 'matched_tier'),
+    expressionError: !!readString(value, 'expression_error'),
     items,
   }
 }
@@ -739,6 +753,9 @@ function normalizeRequestEvent(
       `request-event-${index + 1}`,
     timestamp: readString(record, 'timestamp') ?? new Date().toISOString(),
     requestId: readStringFromKeys(record, ['request_id', 'requestId']),
+    sessionId: readStringFromKeys(record, ['session_id', 'sessionId']),
+    parentSessionId: readStringFromKeys(record, ['parent_session_id', 'parentSessionId']),
+    rootSessionId: readStringFromKeys(record, ['root_session_id', 'rootSessionId']),
     upstreamRequestId: readStringFromKeys(record, ['upstream_request_id', 'upstreamRequestId']),
     eventType: readStringFromKeys(record, ['event_type', 'eventType', 'type']),
     status,

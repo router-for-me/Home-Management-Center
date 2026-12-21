@@ -1,4 +1,4 @@
-import { Trash2 } from 'lucide-react'
+import { Pencil, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { RowActions } from '@/components/shared/row-actions'
@@ -29,22 +29,26 @@ export function AccessGroupBindingsTable({
   groupDetails,
   channelGroups,
   channelBindingsSupported,
+  onEditDetail,
   onDeleteDetail,
 }: {
   kind: AccessGroupKind
   groupDetails: AccessGroupDetailResource[]
   channelGroups: AccessGroupResource[]
   channelBindingsSupported: boolean
+  onEditDetail?: (detail: AccessGroupDetailResource) => void
   onDeleteDetail: (detail: AccessGroupDetailResource) => void
 }) {
   const { t } = useTranslation()
-  const showSecondaryTime = useSecondaryColumns() || kind === 'model'
+  const showSecondaryTime = useSecondaryColumns()
+  const canEdit = !!onEditDetail && (kind === 'channel' || channelBindingsSupported)
   const showChannels = kind === 'model' && channelBindingsSupported
   const ambiguousCredentials = repeatedNames(
     groupDetails.map((detail) => detail.credential?.displayName),
   )
   // Fixed proportions keep stacked group cards' tables column-aligned regardless of content.
-  const targetColumnWidth = kind === 'channel' ? undefined : showChannels ? 'w-[40%]' : 'w-[56%]'
+  const targetColumnWidth =
+    !showSecondaryTime || kind === 'channel' ? undefined : showChannels ? 'w-[40%]' : 'w-[56%]'
   const timeColumnWidth = kind === 'channel' ? 'w-[28%]' : showChannels ? 'w-[20%]' : 'w-[26%]'
 
   return (
@@ -52,14 +56,16 @@ export function AccessGroupBindingsTable({
       <Table
         className={cn(
           'table-fixed',
-          kind === 'model' && (showChannels ? 'min-w-[760px]' : 'min-w-[620px]'),
+          kind === 'model' &&
+            showSecondaryTime &&
+            (showChannels ? 'min-w-[760px]' : 'min-w-[620px]'),
         )}
       >
         <colgroup>
           <col className={targetColumnWidth} />
           {showChannels && <col className="w-[26%]" />}
           {showSecondaryTime ? <col className={timeColumnWidth} /> : null}
-          <col className="table-action-column-1" />
+          <col className={canEdit ? 'table-action-column-2' : 'table-action-column-1'} />
         </colgroup>
         <TableHeader className={tableHeaderClassName}>
           <TableRow variant="static">
@@ -124,6 +130,17 @@ export function AccessGroupBindingsTable({
                     <RowActions
                       menuLabel={detail.targetId}
                       actions={[
+                        ...(canEdit
+                          ? [
+                              {
+                                id: 'edit',
+                                icon: Pencil,
+                                label: t('usersPage.actions.edit'),
+                                disabled: detail.numericId === null,
+                                onSelect: () => onEditDetail?.(detail),
+                              },
+                            ]
+                          : []),
                         {
                           id: 'delete',
                           icon: Trash2,

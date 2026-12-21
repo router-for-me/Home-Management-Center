@@ -105,6 +105,7 @@ function OAuthClosurePanel({
   status,
   mutating,
   compact = false,
+  onCancelOAuth,
   onCheckStatus,
   onSubmitCallback,
 }: {
@@ -114,6 +115,7 @@ function OAuthClosurePanel({
   status: CredentialOAuthStatus | null
   mutating: boolean
   compact?: boolean
+  onCancelOAuth: (provider: CredentialOAuthProvider) => Promise<void>
   onCheckStatus: (state: string) => Promise<void>
   onSubmitCallback: (input: CredentialOAuthCallbackInput) => Promise<void>
 }) {
@@ -212,6 +214,17 @@ function OAuthClosurePanel({
         </div>
       </div>
 
+      {session.state && normalizedStatus === 'wait' ? (
+        <Button
+          className="mt-2"
+          type="button"
+          variant="destructiveText"
+          disabled={mutating}
+          onClick={() => void onCancelOAuth(session.provider)}
+        >
+          {t('credentialActions.cancel')}
+        </Button>
+      ) : null}
       <form
         noValidate
         className="mt-4 grid gap-3"
@@ -701,6 +714,7 @@ function OAuthStartPanel({
   statuses,
   mutating,
   onStartOAuth,
+  onCancelOAuth,
   onCheckStatus,
   onSubmitCallback,
 }: {
@@ -710,6 +724,7 @@ function OAuthStartPanel({
   statuses: OAuthStatusMap
   mutating: boolean
   onStartOAuth: (provider: CredentialOAuthProvider) => Promise<void>
+  onCancelOAuth: (provider: CredentialOAuthProvider) => Promise<void>
   onCheckStatus: (provider: CredentialOAuthProvider, state: string) => Promise<void>
   onSubmitCallback: (input: CredentialOAuthCallbackInput) => Promise<void>
 }) {
@@ -757,12 +772,14 @@ function OAuthStartPanel({
                 <div className="mt-3">
                   <OAuthAuthorizationLinkPanel session={session} />
                   <OAuthClosurePanel
+                    key={session.state}
                     compact
                     session={session}
                     providerLabel={label}
                     callbackSupported={session.flow === 'browser'}
                     status={status}
                     mutating={mutating}
+                    onCancelOAuth={onCancelOAuth}
                     onCheckStatus={(state) => onCheckStatus(provider, state)}
                     onSubmitCallback={onSubmitCallback}
                   />
@@ -990,6 +1007,7 @@ export function CreateCredentialSheet({
   onRemoveUploadResult,
   onClearUploadResults,
   onStartOAuth,
+  onCancelOAuth,
   onCheckOAuthStatus,
   onSubmitOAuthCallback,
   onImportVertex,
@@ -1013,6 +1031,7 @@ export function CreateCredentialSheet({
   onRemoveUploadResult: (itemId: string) => void
   onClearUploadResults: () => void
   onStartOAuth: (provider: CredentialOAuthProvider) => Promise<void>
+  onCancelOAuth: (provider: CredentialOAuthProvider) => Promise<void>
   onCheckOAuthStatus: (provider: CredentialOAuthProvider, state: string) => Promise<void>
   onSubmitOAuthCallback: (input: CredentialOAuthCallbackInput) => Promise<void>
   onImportVertex: (input: { file: File; location: string }) => Promise<void>
@@ -1069,6 +1088,7 @@ export function CreateCredentialSheet({
               statuses={oauthStatuses}
               mutating={mutating}
               onStartOAuth={onStartOAuth}
+              onCancelOAuth={onCancelOAuth}
               onCheckStatus={onCheckOAuthStatus}
               onSubmitCallback={onSubmitOAuthCallback}
             />

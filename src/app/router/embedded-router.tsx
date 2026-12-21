@@ -9,6 +9,7 @@ import {
   createRouter,
 } from '@tanstack/react-router'
 
+import { parseRouterSearch } from '@/app/router/parse-search'
 import { RoutePending } from '@/components/shell/route-pending'
 import { shellScrollToTopSelectors } from '@/lib/shell-scroll'
 
@@ -54,6 +55,7 @@ export function EmbeddedRouterApp<TRouteTree extends AnyRoute>({
   const [router] = useState(() =>
     createRouter({
       routeTree,
+      parseSearch: parseRouterSearch,
       history: createHashHistory(),
       context: {
         queryClient,

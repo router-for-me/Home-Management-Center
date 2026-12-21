@@ -3,6 +3,11 @@ import { useEffect, useMemo } from 'react'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import {
+  type RefreshTarget,
+  cancelOAuthSession,
+  refreshCredentialTokens,
+} from '@/lib/api/management/credential-actions'
+import {
   type CredentialInFlightDetail,
   type CredentialInFlightRequest,
   type CredentialMetadataPatch,
@@ -99,6 +104,7 @@ export function flattenCredentialInFlightRequests(pages: CredentialInFlightDetai
 export function useCredentialWorkbench() {
   const queryClient = useQueryClient()
   const { session, connected, checking, connectedAt } = useManagementSession()
+  const standalone = useCapabilityStore((s) => s.runtimeMode === 'cpa')
   const credentialInFlight = useCapabilityStore((state) => state.capabilities.credentialInFlight)
   const credentialConcurrencyLimits = useCapabilityStore(
     (state) => state.capabilities.credentialConcurrencyLimits,
@@ -171,6 +177,9 @@ export function useCredentialWorkbench() {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey }),
       queryClient.invalidateQueries({
+        queryKey: ['credential-model-states', session.baseUrl, connectedAt],
+      }),
+      queryClient.invalidateQueries({
         queryKey: ['management-credential-models', session.baseUrl, connectedAt],
       }),
       queryClient.invalidateQueries({ queryKey: inFlightQueryKey }),
@@ -230,6 +239,25 @@ export function useCredentialWorkbench() {
     },
   })
 
+  const refreshMutation = useMutation({
+    mutationKey: ['manual-credential-refresh', session.baseUrl, connectedAt],
+    mutationFn: (target: RefreshTarget) => refreshCredentialTokens(session, target),
+    retry: false,
+    gcTime: 0,
+    onSettled: () =>
+      Promise.all([
+        invalidate(),
+        ...['upstream-quota-credential', 'upstream-quota-snapshot', 'quota-providers'].map((key) =>
+          queryClient.invalidateQueries({ queryKey: [key, session.baseUrl, connectedAt] }),
+        ),
+      ]),
+  })
+  const cancelOAuthMutation = useMutation({
+    mutationKey: ['credential-oauth-cancel', session.baseUrl, connectedAt],
+    mutationFn: (state: string) => cancelOAuthSession(session, state),
+    retry: false,
+    gcTime: 0,
+  })
   const clearCooldownMutation = useMutation({
     mutationFn: async (resource: CredentialResource) => {
       try {
@@ -362,6 +390,10 @@ export function useCredentialWorkbench() {
     },
     updateStatus: statusMutation.mutateAsync,
     updateMetadata: metadataMutation.mutateAsync,
+    refreshTokens: refreshMutation,
+    standalone,
+    connection: session.baseUrl + '|' + connectedAt,
+    cancelOAuth: cancelOAuthMutation.mutateAsync,
     clearCooldown: clearCooldownMutation.mutateAsync,
     deleteCredential: deleteMutation.mutateAsync,
     bulkUpdateStatus: bulkStatusMutation.mutateAsync,
@@ -384,6 +416,8 @@ export function useCredentialWorkbench() {
     vertexImportResult: vertexImportMutation.data ?? null,
     clearCooldownPending: clearCooldownMutation.isPending,
     mutating:
+      refreshMutation.isPending ||
+      cancelOAuthMutation.isPending ||
       statusMutation.isPending ||
       metadataMutation.isPending ||
       clearCooldownMutation.isPending ||

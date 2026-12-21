@@ -63,6 +63,7 @@ import {
   TablePaginationStatus,
   TableSurface,
   TableSurfaceContent,
+  TableSurfaceHeader,
   stickyTableHeaderClassName,
 } from '@/components/shared/table-surface'
 import {
@@ -104,6 +105,7 @@ import {
   LiveRefreshStatusNotice,
   NewItemsNotice,
 } from '@/features/observability/live-refresh-control'
+import { SessionFields, SessionLink } from '@/features/usage-observability/session-controls'
 import { useLocalStoragePreference } from '@/hooks/use-local-storage-preference'
 import { usePersistentColumnVisibility } from '@/hooks/use-persistent-column-visibility'
 import { useScrollDock } from '@/hooks/use-scroll-dock'
@@ -525,6 +527,9 @@ const requestRecordScopedFilterKeys: Array<keyof UsageFilters> = [
   'executorType',
   'statusCode',
   'requestId',
+  'sessionId',
+  'parentSessionId',
+  'rootSessionId',
   'user',
   'clientKey',
   'credentialId',
@@ -546,6 +551,9 @@ function getClearedRequestRecordFilters(): Partial<UsageFilters> {
     executorType: defaultUsageFilters.executorType,
     statusCode: defaultUsageFilters.statusCode,
     requestId: defaultUsageFilters.requestId,
+    sessionId: '',
+    parentSessionId: '',
+    rootSessionId: '',
     user: defaultUsageFilters.user,
     clientKey: defaultUsageFilters.clientKey,
     credentialId: defaultUsageFilters.credentialId,
@@ -2689,6 +2697,55 @@ function UsageRecordTableHead({
   )
 }
 
+export function RecordTableHeader({
+  title,
+  sessionFilter,
+  actions,
+}: {
+  title: string
+  sessionFilter?: ReactNode
+  actions?: ReactNode
+}) {
+  return (
+    <TableSurfaceHeader
+      title={title}
+      className="@container/records md:flex-wrap md:items-center md:justify-start"
+      titleClassName="shrink-0"
+      actionsClassName="w-full min-w-0 flex-col gap-3 sm:flex-row sm:items-center md:contents"
+      actions={
+        sessionFilter || actions ? (
+          <>
+            {sessionFilter}
+            {actions ? (
+              <div
+                className={cn(
+                  'flex min-w-0 flex-col gap-2 sm:ml-auto sm:flex-row sm:flex-wrap sm:items-center sm:justify-end',
+                  sessionFilter && 'max-sm:border-t max-sm:pt-3',
+                )}
+              >
+                {actions}
+              </div>
+            ) : null}
+          </>
+        ) : null
+      }
+    />
+  )
+}
+
+export function RecordTableLoading() {
+  const { t } = useTranslation()
+  return (
+    <div role="status" className="grid gap-3 p-3">
+      <span className="sr-only">{t('operationState.loading')}</span>
+      <Skeleton className="h-10" />
+      {Array.from({ length: 4 }, (_, index) => (
+        <Skeleton key={index} className="h-16" />
+      ))}
+    </div>
+  )
+}
+
 function RequestRecordFiltersToolbar({
   filters,
   options,
@@ -2829,6 +2886,8 @@ function RequestRecordFiltersToolbar({
 
 export function RequestRecordsTable({
   records,
+  pending,
+  sessionFilter,
   filters,
   filterOptions,
   pageSizeOptions,
@@ -2845,6 +2904,8 @@ export function RequestRecordsTable({
   onExport,
 }: {
   records: UsageRecordsPage | null
+  pending: boolean
+  sessionFilter?: ReactNode
   filters: UsageFilters
   filterOptions: UsageFilterOptions
   pageSizeOptions: number[]
@@ -2901,53 +2962,56 @@ export function RequestRecordsTable({
 
   return (
     <TableSurface className="min-w-0">
-      <div className="flex flex-col gap-3 border-b p-4 md:flex-row md:items-start md:justify-between">
-        <SectionHeader title={t('usageLogsPage.records.title')} />
-        {records && rows.length > 0 ? (
-          <div className="flex flex-wrap items-center gap-2 md:justify-end">
-            <Button
-              type="button"
-              variant="outline"
-              size="md"
-              disabled={!canExport || isExporting || mutating}
-              onClick={onExport}
-            >
-              {isExporting ? (
-                <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-              ) : (
-                <Download className="size-4" aria-hidden="true" />
-              )}
-              {canExport
-                ? t('usageLogsPage.actions.exportFilteredCsv')
-                : t('usageLogsPage.actions.exportUnsupported')}
-            </Button>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button type="button" variant="outline" size="md">
-                  <Columns3 className="size-4" aria-hidden="true" />
-                  {t('actions.customizeColumns')}
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-52">
-                <DropdownMenuLabel>{t('usageLogsPage.records.columnsMenu')}</DropdownMenuLabel>
-                <DropdownMenuSeparator />
-                {usageRecordColumns.map((column) => (
-                  <DropdownMenuCheckboxItem
-                    key={column.key}
-                    checked={isColumnVisible(column.key)}
-                    disabled={column.required}
-                    onSelect={(event) => event.preventDefault()}
-                    onCheckedChange={(checked) => setColumnVisible(column.key, Boolean(checked))}
-                  >
-                    {t(`usageLogsPage.records.columns.${column.key}`)}
-                  </DropdownMenuCheckboxItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-        ) : null}
-      </div>
-      {records ? (
+      <RecordTableHeader
+        title={t('usageLogsPage.records.title')}
+        sessionFilter={sessionFilter}
+        actions={
+          pending || rows.length > 0 ? (
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                size="md"
+                disabled={pending || !canExport || isExporting || mutating}
+                onClick={onExport}
+              >
+                {isExporting ? (
+                  <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Download className="size-4" aria-hidden="true" />
+                )}
+                {canExport
+                  ? t('usageLogsPage.actions.exportFilteredCsv')
+                  : t('usageLogsPage.actions.exportUnsupported')}
+              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button type="button" variant="outline" size="md">
+                    <Columns3 className="size-4" aria-hidden="true" />
+                    {t('actions.customizeColumns')}
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-52">
+                  <DropdownMenuLabel>{t('usageLogsPage.records.columnsMenu')}</DropdownMenuLabel>
+                  <DropdownMenuSeparator />
+                  {usageRecordColumns.map((column) => (
+                    <DropdownMenuCheckboxItem
+                      key={column.key}
+                      checked={isColumnVisible(column.key)}
+                      disabled={column.required}
+                      onSelect={(event) => event.preventDefault()}
+                      onCheckedChange={(checked) => setColumnVisible(column.key, Boolean(checked))}
+                    >
+                      {t(`usageLogsPage.records.columns.${column.key}`)}
+                    </DropdownMenuCheckboxItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </>
+          ) : null
+        }
+      />
+      {records || pending ? (
         <div className="border-b px-3 py-3">
           <RequestRecordFiltersToolbar
             filters={filters}
@@ -2957,7 +3021,9 @@ export function RequestRecordsTable({
           />
         </div>
       ) : null}
-      {records ? (
+      {pending ? (
+        <RecordTableLoading />
+      ) : records ? (
         rows.length > 0 ? (
           <div className="px-3 py-3">
             <ContainedTable
@@ -3067,6 +3133,7 @@ export function RequestRecordsTable({
                         <p className="truncate font-mono text-xs">
                           {record.requestId ?? t('usageLogsPage.status.unknownRequest')}
                         </p>
+                        <SessionLink id={record.sessionId} />
                         <p className="text-muted-foreground truncate text-xs">
                           {formatHomeEndpoint(record.runtime.homeIp, record.runtime.homePort) ??
                             t('usageLogsPage.status.localHome')}
@@ -3911,6 +3978,7 @@ export function RequestDetailSheet({
                 >
                   {record.requestId ?? <EmptyValue />}
                 </DiagnosticDetailField>
+                <SessionFields record={record} />
                 <DiagnosticDetailField
                   label={t('usageLogsPage.detail.fields.usageId')}
                   copyValue={String(record.usageId)}

@@ -9,7 +9,11 @@ import {
   updateUserApiKey,
 } from '@/lib/api/user/api-keys'
 import { type UserAccount, type UserPasskeyResource, fetchUserMe } from '@/lib/api/user/auth'
-import { requestUserEmailVerification, updateUserEmail } from '@/lib/api/user/email'
+import {
+  requestUserEmailVerification,
+  unlinkUserEmail,
+  updateUserEmail,
+} from '@/lib/api/user/email'
 import { createUserPasskeyWithBrowser, deleteUserPasskey } from '@/lib/api/user/passkeys'
 import {
   type BindTotpInput,
@@ -56,6 +60,8 @@ export function useUserWorkspace() {
   const apiKeysQueryKey = ['user-api-keys', baseUrl, token]
   const userQueryKey = ['user-info', baseUrl, token]
   const syncUser = (nextUser: UserAccount) => {
+    const current = useUserSessionStore.getState()
+    if (current.token !== session.token || current.baseUrl !== baseUrl) return
     updateUser(nextUser)
     queryClient.setQueryData(userQueryKey, nextUser)
   }
@@ -138,6 +144,25 @@ export function useUserWorkspace() {
     onError: toError,
   })
 
+  const unlinkEmailMutation = useMutation({
+    mutationFn: async () => {
+      const account = await unlinkUserEmail(session)
+      const current = useUserSessionStore.getState()
+      if (
+        current.token !== session.token ||
+        current.baseUrl !== session.baseUrl ||
+        account.id !== (userQuery.data ?? user)?.id
+      )
+        throw new Error('email_update_unconfirmed')
+      return account
+    },
+    retry: false,
+    onMutate: () => queryClient.cancelQueries({ queryKey: userQueryKey }),
+    onSuccess: (next) => {
+      syncUser(next)
+    },
+  })
+
   const updateEmailMutation = useMutation({
     mutationFn: (email: string) => updateUserEmail(session, email),
     onSuccess: (nextUser) => {
@@ -217,7 +242,8 @@ export function useUserWorkspace() {
       : null,
     refreshUserCapabilities: capabilitiesQuery.refetch,
     updateEmail: updateEmailMutation.mutateAsync,
-    emailUpdating: updateEmailMutation.isPending,
+    unlinkEmail: unlinkEmailMutation.mutateAsync,
+    emailUpdating: updateEmailMutation.isPending || unlinkEmailMutation.isPending,
     requestEmailVerification: requestEmailVerificationMutation.mutateAsync,
     emailVerificationRequesting: requestEmailVerificationMutation.isPending,
     passkeys: effectiveUser?.passkeys ?? [],
@@ -236,6 +262,7 @@ export function useUserWorkspace() {
       deleteTotpMutation.isPending ||
       changePasswordMutation.isPending ||
       updateEmailMutation.isPending ||
+      unlinkEmailMutation.isPending ||
       requestEmailVerificationMutation.isPending ||
       createPasskeyMutation.isPending ||
       deletePasskeyMutation.isPending,

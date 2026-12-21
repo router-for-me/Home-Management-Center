@@ -51,6 +51,7 @@ export type ModelPriceImportMatchOverride = {
 }
 
 export type ModelPriceImportPreviewInput = {
+  catalogJson?: Record<string, unknown>
   source?: ModelPriceImportCatalogSource
   targets: ModelPriceImportTarget[]
   overwriteMode: ModelPriceImportOverwriteMode

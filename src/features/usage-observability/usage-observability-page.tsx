@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { type ReactNode, useState } from 'react'
 
 import { AlertTriangle, Info, Loader2, RefreshCw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -28,14 +28,20 @@ import {
   downloadBlob,
   getObservabilityVerdictBadgeClassName,
 } from '@/features/observability/observability-components'
+import { useManagementSession } from '@/features/observability/use-management-session'
 import { RequestEventsPage } from '@/features/request-events/request-events-page'
-import type { UsageWorkspaceView } from '@/features/usage-observability/usage-route'
+import type {
+  SessionFilterProps,
+  UsageWorkspaceView,
+} from '@/features/usage-observability/usage-route'
 import { UsageWorkspaceShell } from '@/features/usage-observability/usage-workspace-shell'
 import { useUsageObservabilityWorkbench } from '@/features/usage-observability/use-usage-observability-workbench'
 import type { RuntimeMode } from '@/lib/api/management/types'
 import type { CapabilityMap } from '@/lib/api/management/types'
 import type { UsageSnapshot } from '@/lib/api/management/usage'
 import { cn } from '@/lib/utils'
+
+import { SessionFilter, SessionLookupUnavailable } from './session-controls'
 
 type UsagePageVerdict = 'ready' | 'empty' | 'partial' | 'disabled' | 'unsupported'
 type UsageIssue = UsageSnapshot['issues'][number]
@@ -220,12 +226,15 @@ function UsageObservabilityHeader({
 function UsageOverviewPage({
   view,
   onViewChange,
-}: {
+  scope,
+  onScopeChange,
+}: SessionFilterProps & {
   view: UsageWorkspaceView
   onViewChange: (view: UsageWorkspaceView) => void
 }) {
   const { t } = useTranslation()
-  const workbench = useUsageObservabilityWorkbench()
+  const workbench = useUsageObservabilityWorkbench(scope)
+  const [sessionReset, setSessionReset] = useState(0)
   const capabilities = workbench.capabilities
   const noUsageCapabilities =
     !capabilities.usageOverview &&
@@ -256,6 +265,8 @@ function UsageOverviewPage({
   }
 
   const snapshot = workbench.snapshot
+  const changeSessionScope =
+    !capabilities.requestEvents && capabilities.usageRecords && onScopeChange
 
   const handleExportUsage = async () => {
     try {
@@ -379,9 +390,23 @@ function UsageOverviewPage({
         />
       ) : null}
 
+      {changeSessionScope && !capabilities.usageSessionTree ? (
+        <SessionLookupUnavailable quiet />
+      ) : null}
       {!capabilities.requestEvents ? (
         <RequestRecordsTable
+          sessionFilter={
+            changeSessionScope && capabilities.usageSessionTree ? (
+              <SessionFilter
+                key={sessionReset}
+                scope={scope}
+                disabled={workbench.mutating}
+                onChange={changeSessionScope}
+              />
+            ) : null
+          }
           records={snapshot.records}
+          pending={workbench.recordsPending}
           filters={workbench.filters}
           filterOptions={snapshot.filterOptions}
           pageSizeOptions={workbench.recordPageSizeOptions}
@@ -392,7 +417,13 @@ function UsageOverviewPage({
           unavailable={workbench.isUsageRecordsUnavailable}
           errorMessage={workbench.usageRecordsErrorMessage}
           onInspect={(record) => workbench.selectRecord(record.id)}
-          onFilterChange={workbench.updateFilters}
+          onFilterChange={(next) => {
+            workbench.updateFilters(next)
+            if (next.sessionId === '') {
+              setSessionReset((key) => key + 1)
+              onScopeChange?.({})
+            }
+          }}
           onLimitChange={workbench.setRecordLimit}
           onOffsetChange={workbench.setRecordOffset}
           onExport={() => void handleExportUsage()}
@@ -435,13 +466,42 @@ function UsageOverviewPage({
 export function UsageObservabilityPage({
   view,
   onViewChange,
-}: {
+  scope,
+  onScopeChange,
+}: SessionFilterProps & {
   view: UsageWorkspaceView
   onViewChange: (view: UsageWorkspaceView) => void
 }) {
-  if (view === 'requests') {
-    return <RequestEventsPage view={view} onViewChange={onViewChange} />
+  const { t } = useTranslation()
+  const { connected, capabilityReady, capabilities } = useManagementSession()
+  const scoped = scope && Object.keys(scope).length > 0
+  if (scoped && connected && !capabilityReady) return <ObservabilityLoadingState />
+  if (scoped && connected && !capabilities.usageSessionTree)
+    return (
+      <div role="status" className="grid justify-items-start gap-3">
+        <SessionLookupUnavailable />
+        <Button variant="outline" onClick={() => onScopeChange?.({})}>
+          {t('sessions.clear')}
+        </Button>
+      </div>
+    )
+  if (scoped ? capabilities.requestEvents : view === 'requests') {
+    return (
+      <RequestEventsPage
+        view="requests"
+        onViewChange={onViewChange}
+        scope={scope}
+        onScopeChange={onScopeChange}
+      />
+    )
   }
 
-  return <UsageOverviewPage view={view} onViewChange={onViewChange} />
+  return (
+    <UsageOverviewPage
+      view="overview"
+      onViewChange={onViewChange}
+      scope={capabilities.requestEvents ? undefined : scope}
+      onScopeChange={onScopeChange}
+    />
+  )
 }

@@ -89,17 +89,26 @@ export function readVertexOptions(raw?: UnknownRecord): VertexExecutionOptions {
   }
 }
 
+export function normalizeThinkingOptions(value: unknown): string[] {
+  return Array.isArray(value)
+    ? Array.from(
+        new Set(
+          value
+            .filter((item): item is string => typeof item === 'string')
+            .map((item) => item.trim().toLowerCase())
+            .filter(Boolean),
+        ),
+      )
+    : []
+}
+
 export function readProviderModels(raw: UnknownRecord): ProviderModelEntryInput[] {
   const models = raw.models
   if (!Array.isArray(models)) return []
 
   return models.filter(isRecord).map((model) => {
     const thinking = isRecord(model.thinking) ? model.thinking : null
-    const rawLevels = Array.isArray(thinking?.levels) ? thinking.levels : []
-    const thinkingLevels = rawLevels
-      .filter((item): item is string => typeof item === 'string')
-      .map((item) => item.trim().toLowerCase())
-      .filter(Boolean)
+    const thinkingLevels = normalizeThinkingOptions(thinking?.levels)
     const inputModalities = Array.isArray(model['input-modalities'])
       ? model['input-modalities'].filter((item): item is string => typeof item === 'string')
       : []
@@ -130,6 +139,7 @@ export function readProviderModels(raw: UnknownRecord): ProviderModelEntryInput[
           ? readStringField(thinking, 'disable-type')
           : undefined,
       thinkingLevels,
+      thinkingModes: normalizeThinkingOptions(thinking?.modes),
       thinkingMin:
         typeof thinking?.min === 'number' && Number.isFinite(thinking.min)
           ? String(thinking.min)

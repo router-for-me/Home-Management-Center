@@ -8,6 +8,7 @@ import type {
   ManagementServerInfo,
   ManagementSessionInput,
   RuntimeMode,
+  SessionTreeDeclaration,
 } from '@/lib/api/management/types'
 
 const capabilityRequests: Record<
@@ -22,6 +23,7 @@ const capabilityRequests: Record<
     | 'usageCredentialHealth'
     | 'usageRealtime'
     | 'usageTokenBreakdownV2'
+    | 'usageSessionTree'
     | 'requestEventDetails'
     | 'requestEventExport'
     | 'requestLogIndex'
@@ -97,6 +99,7 @@ const emptyCapabilities: CapabilityMap = {
   usageCredentialHealth: false,
   usageRealtime: false,
   usageTokenBreakdownV2: false,
+  usageSessionTree: false,
   requestEvents: false,
   requestEventDetails: false,
   requestEventExport: false,
@@ -374,24 +377,55 @@ function readDeclaredModelChannelBindingsCapability(configData: unknown) {
   return readDeclaredCapabilityValue(configData, ['model_channel_bindings', 'modelChannelBindings'])
 }
 
-async function readCapabilitiesPayload(client: AxiosInstance): Promise<UnknownRecord | null> {
+async function readCapabilitiesPayload(
+  client: AxiosInstance,
+  signal?: AbortSignal,
+): Promise<{
+  payload: UnknownRecord | null
+  sessionTreeDeclaration: SessionTreeDeclaration
+}> {
   const response = await client.request<unknown>({
     method: 'GET',
     url: '/capabilities',
     validateStatus: () => true,
+    signal,
   })
+  const { status, data } = response
+  if (status === 404 || status === 405) return { payload: null, sessionTreeDeclaration: 'absent' }
+  if (status === 401 || status === 403)
+    return { payload: null, sessionTreeDeclaration: 'forbidden' }
+  if (status >= 400) return { payload: null, sessionTreeDeclaration: 'unavailable' }
+  if (!isRecord(data)) return { payload: null, sessionTreeDeclaration: 'invalid' }
+  const flag = isRecord(data.capabilities) ? data.capabilities.usage_session_tree : undefined
+  return {
+    payload: data,
+    sessionTreeDeclaration:
+      flag === true
+        ? 'enabled'
+        : flag === false
+          ? 'disabled'
+          : flag === undefined
+            ? 'absent'
+            : 'invalid',
+  }
+}
 
-  if (response.status === 404 || response.status === 405) return null
-  if (response.status >= 400) return null
-
-  return isRecord(response.data) ? response.data : null
+export async function fetchSessionTreeDeclaration(
+  session: ManagementSessionInput,
+  signal?: AbortSignal,
+) {
+  const { sessionTreeDeclaration } = await readCapabilitiesPayload(
+    createManagementClient(session),
+    signal,
+  )
+  return sessionTreeDeclaration
 }
 
 export async function fetchDeclaredUsageTokenBreakdownV2Capability(
   session: ManagementSessionInput,
 ): Promise<boolean | null> {
   const client = createManagementClient(session)
-  const payload = await readCapabilitiesPayload(client)
+  const { payload } = await readCapabilitiesPayload(client)
   return payload === null ? null : readDeclaredUsageTokenBreakdownV2Capability(payload)
 }
 
@@ -541,7 +575,12 @@ export async function probeManagementRuntime(
   const client = createManagementClient(session)
   const configResponse = await getVersionedConfig(client)
 
-  const capabilitiesPayload = await readCapabilitiesPayload(client).catch(() => null)
+  const { payload: capabilitiesPayload, sessionTreeDeclaration } = await readCapabilitiesPayload(
+    client,
+  ).catch(() => ({
+    payload: null,
+    sessionTreeDeclaration: 'unavailable' as const,
+  }))
   const capabilitySource = capabilitiesPayload ?? configResponse.data
   const serverInfo = mergeServerInfo(
     readServerInfo(configResponse),
@@ -683,6 +722,7 @@ export async function probeManagementRuntime(
     usageCredentialHealth: declaredUsageCredentialHealth ?? false,
     usageRealtime: declaredUsageRealtime ?? false,
     usageTokenBreakdownV2: declaredUsageTokenBreakdownV2,
+    usageSessionTree: sessionTreeDeclaration === 'enabled',
     requestEvents: declaredRequestEvents ?? probedCapabilities.requestEvents,
     requestEventDetails:
       declaredRequestEventDetails ?? declaredRequestEvents ?? probedCapabilities.requestEvents,
@@ -725,6 +765,7 @@ export async function probeManagementRuntime(
 
   return {
     capabilities,
+    sessionTreeDeclaration,
     runtimeMode: inferRuntimeMode(capabilities, serverInfo),
     serverInfo,
     probedAt: new Date().toISOString(),
