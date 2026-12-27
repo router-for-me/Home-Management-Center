@@ -40,16 +40,17 @@ export type BillingOverview = {
 }
 
 export type ModelPriceSnapshot = {
+  recorded: boolean
   schemaVersion: number | null
   provider: string
   model: string
   serviceTier: string
   minInputTokens: number | null
-  inputPricePerMillion: number
-  outputPricePerMillion: number
-  cacheReadPricePerMillion: number
-  cacheWritePricePerMillion: number
-  requestPrice: number
+  inputPricePerMillion: number | null
+  outputPricePerMillion: number | null
+  cacheReadPricePerMillion: number | null
+  cacheWritePricePerMillion: number | null
+  requestPrice: number | null
   modelSource: BillingModelSource | null
   priceModelSource: string | null
   requestedServiceTier: string | null
@@ -57,27 +58,28 @@ export type ModelPriceSnapshot = {
   serviceTierSource: BillingServiceTierSource | null
   effectiveServiceTier: string | null
   responseServiceTierFallback: boolean | null
-  inputTokensForBand: number
-  uncachedInputTokens: number
-  cacheReadTokens: number
-  cacheWriteTokens: number
-  outputTokens: number
+  inputTokensForBand: number | null
+  uncachedInputTokens: number | null
+  cacheReadTokens: number | null
+  cacheWriteTokens: number | null
+  outputTokens: number | null
   tokenBuckets: BillingTokenBuckets | null
   cacheWriteSource: string | null
   raw: unknown
 }
 
 export type BillingTokenBuckets = {
-  uncachedInput: number
-  cacheRead: number
-  cacheWrite: number
-  output: number
+  uncachedInput: number | null
+  cacheRead: number | null
+  cacheWrite: number | null
+  output: number | null
 }
 
 export type DiagnosticFilter = 'all' | 'unpriced_model' | 'zero_price' | 'any'
 export type ChargeRecord = {
   costDiagnostic: string | null
   hasDiagnostic: boolean
+  diagnosticInferred: boolean
   authIndex: string | null
   baseAmount: number | null
   billingMultiplier: number | null
@@ -97,9 +99,9 @@ export type ChargeRecord = {
   actualModel: string | null
   requestId: string
   endpoint: string | null
-  inputTokens: number
-  outputTokens: number
-  cacheTokens: number
+  inputTokens: number | null
+  outputTokens: number | null
+  cacheTokens: number | null
   // Canonical cache read/write buckets; null when the backend has no complete
   // v2 accounting for the charge, in which case clients show cacheTokens.
   cacheReadTokens: number | null

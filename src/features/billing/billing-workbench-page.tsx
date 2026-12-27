@@ -57,6 +57,7 @@ import {
   TableSurfaceHeader,
   stickyTableHeaderClassName,
 } from '@/components/shared/table-surface'
+import { TableSpacerRow, useVirtualTableRows } from '@/components/shared/virtual-table-rows'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -109,7 +110,7 @@ import {
   useBillingWorkbench,
 } from '@/features/billing/use-billing-workbench'
 import { usePersistentPagination } from '@/hooks/use-persistent-pagination'
-import { BillingSettingsUnconfirmed } from '@/lib/api/management/billing'
+import { BillingSettingsUnconfirmed, billingSettingsErrorKey } from '@/lib/api/management/billing'
 import type { DiagnosticFilter } from '@/lib/api/management/billing-types'
 import type {
   BalanceRecord,
@@ -180,17 +181,13 @@ type ModelPriceDraft = Omit<ModelPriceInput, ModelPriceNumberField | 'serviceTie
 }
 
 function isUnpricedCharge(record: ChargeRecord) {
-  if (record.costDiagnostic != null) return record.costDiagnostic === 'unpriced_model'
-  return record.matchedPriceRule?.trim().toLowerCase() === 'default:zero'
+  return record.costDiagnostic === 'unpriced_model'
 }
 
 function chargeMessage(record: ChargeRecord, t: ReturnType<typeof useTranslation>['t']) {
-  if (isUnpricedCharge(record))
-    return (
-      formatUnpricedChargeMessage(record, t) +
-      (record.hasDiagnostic ? '' : ' · ' + t('billingPage.common.legacy'))
-    )
-  const legacy = record.hasDiagnostic ? '' : ' · ' + t('billingPage.common.legacy')
+  const legacy =
+    record.diagnosticInferred || !record.hasDiagnostic ? ' · ' + t('billingPage.common.legacy') : ''
+  if (isUnpricedCharge(record)) return formatUnpricedChargeMessage(record, t) + legacy
   if (record.costDiagnostic === 'zero_price') return t('chargeAudit.zero_price') + legacy
   if (record.costDiagnostic === 'pricing_expr_error' || record.costBreakdown?.expressionError)
     return t('chargeAudit.fallback') + legacy
@@ -213,15 +210,15 @@ export function formatChargeTokenSummary(
   >,
   t: ReturnType<typeof useTranslation>['t'],
 ) {
-  const input = formatNumber(record.inputTokens)
-  const output = formatNumber(record.outputTokens)
+  const input = formatRecordedCount(record.inputTokens, t)
+  const output = formatRecordedCount(record.outputTokens, t)
   // The split is null without complete v2 token accounting on the linked usage
   // row; keep the combined cache counter instead of showing a fabricated split.
   if (record.cacheReadTokens == null || record.cacheWriteTokens == null) {
     return t('billingPage.charges.tokenSummary', {
       input,
       output,
-      cache: formatNumber(record.cacheTokens),
+      cache: formatRecordedCount(record.cacheTokens, t),
     })
   }
   return t('billingPage.charges.tokenSummaryCacheSplit', {
@@ -321,6 +318,13 @@ function formatDateTime(value: string | null | undefined, fallback: string) {
     dateStyle: 'medium',
     timeStyle: 'short',
   }).format(date)
+}
+
+function formatRecordedCount(
+  value: number | null | undefined,
+  t: ReturnType<typeof useTranslation>['t'],
+) {
+  return value == null ? t('emptyValue.notRecorded') : formatNumber(value)
 }
 
 function formatNumber(value: number) {
@@ -502,8 +506,10 @@ function StateToggle({
   onToggle: () => void
 }) {
   return (
-    <div className="flex items-center gap-2">
-      <StateBadge enabled={enabled} />
+    <label className="control-md flex items-center justify-center px-0 sm:justify-start">
+      <span className="hidden sm:inline-flex">
+        <StateBadge enabled={enabled} />
+      </span>
       <Switch
         checked={enabled}
         disabled={disabled}
@@ -511,7 +517,7 @@ function StateToggle({
         onCheckedChange={onToggle}
         onClick={(event) => event.stopPropagation()}
       />
-    </div>
+    </label>
   )
 }
 
@@ -847,6 +853,15 @@ function ChargeRecordsTab({
    */
   const showSecondary = useSecondaryColumns()
 
+  const chargeScrollRef = useRef<HTMLDivElement>(null)
+  const chargeRows = useVirtualTableRows({
+    scrollRef: chargeScrollRef,
+    rowCount: workbench.charges.length,
+    estimatedRowHeight: 64,
+    resetKey: JSON.stringify(pagination),
+  })
+  const chargeColumns = showSecondary ? 10 : 3
+
   if (workbench.chargesLoading) return <Skeleton className="h-[420px] rounded-lg" />
   if (workbench.chargesError) {
     return (
@@ -873,12 +888,30 @@ function ChargeRecordsTab({
       ) : (
         <TableSurfaceContent>
           <ContainedTable
-            className={cn(!showSecondary && 'table-fixed', 'sm:min-w-[1160px]')}
+            containerRef={chargeScrollRef}
+            className="table-fixed"
             containerClassName="rounded-md border"
           >
-            <TableHeader className={stickyTableHeaderClassName}>
+            <colgroup>
+              <col className={showSecondary ? 'w-48' : undefined} />
+              <col className="w-28 sm:w-44" />
+              {showSecondary ? (
+                <>
+                  <col className="w-56" />
+                  <col className="w-40" />
+                  <col className="w-40" />
+                  <col className="w-56" />
+                  <col className="w-48" />
+                  <col className="w-72" />
+                </>
+              ) : null}
+              {showSecondary ? <col className="w-40" /> : null}
+              <col className="table-action-column-1" />
+            </colgroup>
+            <TableHeader className={cn(stickyTableHeaderClassName, '[&_th]:whitespace-normal')}>
               <TableRow variant="static">
                 <TableHead>{t('billingPage.charges.columns.time')}</TableHead>
+                <TableHead>{t('billingPage.charges.columns.amount')}</TableHead>
                 {showSecondary ? (
                   <>
                     <TableHead>{t('billingPage.charges.columns.user')}</TableHead>
@@ -889,49 +922,37 @@ function ChargeRecordsTab({
                     <TableHead>{t('billingPage.charges.columns.tokens')}</TableHead>
                   </>
                 ) : null}
-                <TableHead className={showSecondary ? undefined : 'w-28'}>
-                  {t('billingPage.charges.columns.amount')}
-                </TableHead>
                 {showSecondary ? (
                   <TableHead>{t('billingPage.charges.columns.balanceAfter')}</TableHead>
                 ) : null}
                 <TableHead className="table-sticky-action-head table-action-column-1 text-right">
-                  {t('billingPage.common.actions')}
+                  <span className="sr-only sm:not-sr-only">{t('billingPage.common.actions')}</span>
                 </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {workbench.charges.map((record) => {
+              <TableSpacerRow height={chargeRows.paddingTop} colSpan={chargeColumns} />
+              {chargeRows.items.map(({ index }) => {
+                const record = workbench.charges[index]
                 const unpriced = isUnpricedCharge(record)
                 const unpricedMessage = chargeMessage(record, t)
                 return (
-                  <TableRow key={record.id} variant="resource">
-                    <TableCell>{formatDateTime(record.createdAt, emptyValueText)}</TableCell>
-                    {showSecondary ? (
-                      <>
-                        <TableCell>{renderChargeUser(record, workbench.users)}</TableCell>
-                        <TableCell className="font-mono text-xs">
-                          {record.apiKeyMasked || record.apiKeyLabel || <EmptyValue />}
-                        </TableCell>
-                        <TableCell>{record.provider || <EmptyValue />}</TableCell>
-                        <TableCell className="max-w-[220px] truncate font-mono text-xs">
-                          {record.model || <EmptyValue />}
-                        </TableCell>
-                        <TableCell className="max-w-[180px] truncate font-mono text-xs">
-                          {record.requestId}
-                        </TableCell>
-                        <TableCell className="text-muted-foreground">
-                          {formatChargeTokenSummary(record, t)}
-                        </TableCell>
-                      </>
-                    ) : null}
+                  <TableRow
+                    key={record.id}
+                    variant="resource"
+                    ref={chargeRows.measureRow}
+                    data-index={index}
+                  >
+                    <TableCell className="whitespace-normal">
+                      {formatDateTime(record.createdAt, emptyValueText)}
+                    </TableCell>
                     <TableCell
                       className={cn(
                         'font-medium tabular-nums',
                         unpriced ? 'text-warning-foreground dark:text-warning' : 'text-destructive',
                       )}
                     >
-                      <div className="inline-flex items-center gap-1">
+                      <div className="inline-flex max-w-full items-center gap-1 wrap-anywhere whitespace-normal">
                         <span>
                           {record.amount === null
                             ? t('emptyValue.notRecorded')
@@ -964,7 +985,29 @@ function ChargeRecordsTab({
                       </div>
                     </TableCell>
                     {showSecondary ? (
-                      <TableCell className="tabular-nums">
+                      <>
+                        <TableCell className="truncate">
+                          {renderChargeUser(record, workbench.users)}
+                        </TableCell>
+                        <TableCell className="truncate font-mono text-xs">
+                          {record.apiKeyMasked || record.apiKeyLabel || <EmptyValue />}
+                        </TableCell>
+                        <TableCell className="truncate">
+                          {record.provider || <EmptyValue />}
+                        </TableCell>
+                        <TableCell className="truncate font-mono text-xs" title={record.model}>
+                          {record.model || <EmptyValue />}
+                        </TableCell>
+                        <TableCell className="truncate font-mono text-xs" title={record.requestId}>
+                          {record.requestId}
+                        </TableCell>
+                        <TableCell className="text-muted-foreground wrap-anywhere whitespace-normal">
+                          {formatChargeTokenSummary(record, t)}
+                        </TableCell>
+                      </>
+                    ) : null}
+                    {showSecondary ? (
+                      <TableCell className="wrap-anywhere whitespace-normal tabular-nums">
                         {record.balanceAfter === null ? (
                           <EmptyValue />
                         ) : (
@@ -988,6 +1031,7 @@ function ChargeRecordsTab({
                   </TableRow>
                 )
               })}
+              <TableSpacerRow height={chargeRows.paddingBottom} colSpan={chargeColumns} />
             </TableBody>
           </ContainedTable>
         </TableSurfaceContent>
@@ -1013,6 +1057,15 @@ function BalanceRecordsTab({
    * is in the record detail. So a phone keeps those two and drops the rest.
    */
   const showSecondary = useSecondaryColumns()
+
+  const balanceScrollRef = useRef<HTMLDivElement>(null)
+  const balanceRows = useVirtualTableRows({
+    scrollRef: balanceScrollRef,
+    rowCount: workbench.balanceRecords.length,
+    estimatedRowHeight: 64,
+    resetKey: JSON.stringify(pagination),
+  })
+  const balanceColumns = showSecondary ? 9 : 3
 
   if (workbench.balanceRecordsLoading) return <Skeleton className="h-[420px] rounded-lg" />
   if (workbench.balanceRecordsError) {
@@ -1043,10 +1096,30 @@ function BalanceRecordsTab({
       ) : (
         <TableSurfaceContent>
           <ContainedTable
-            className={cn(!showSecondary && 'table-fixed', 'sm:min-w-[1120px]')}
+            containerRef={balanceScrollRef}
+            className="table-fixed"
             containerClassName="rounded-md border"
           >
-            <TableHeader className={stickyTableHeaderClassName}>
+            <colgroup>
+              <col className={showSecondary ? 'w-48' : undefined} />
+              {showSecondary ? (
+                <>
+                  <col className="w-56" />
+                  <col className="w-40" />
+                </>
+              ) : null}
+              <col className="w-28 sm:w-44" />
+              {showSecondary ? (
+                <>
+                  <col className="w-40" />
+                  <col className="w-40" />
+                  <col className="w-48" />
+                  <col className="w-64" />
+                </>
+              ) : null}
+              <col className="table-action-column-1" />
+            </colgroup>
+            <TableHeader className={cn(stickyTableHeaderClassName, '[&_th]:whitespace-normal')}>
               <TableRow variant="static">
                 <TableHead>{t('billingPage.balance.columns.time')}</TableHead>
                 {showSecondary ? (
@@ -1055,9 +1128,7 @@ function BalanceRecordsTab({
                     <TableHead>{t('billingPage.balance.columns.type')}</TableHead>
                   </>
                 ) : null}
-                <TableHead className={showSecondary ? undefined : 'w-28'}>
-                  {t('billingPage.balance.columns.amount')}
-                </TableHead>
+                <TableHead>{t('billingPage.balance.columns.amount')}</TableHead>
                 {showSecondary ? (
                   <>
                     <TableHead>{t('billingPage.balance.columns.before')}</TableHead>
@@ -1067,81 +1138,203 @@ function BalanceRecordsTab({
                   </>
                 ) : null}
                 <TableHead className="table-sticky-action-head table-action-column-1 text-right">
-                  {t('billingPage.common.actions')}
+                  <span className="sr-only sm:not-sr-only">{t('billingPage.common.actions')}</span>
                 </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {workbench.balanceRecords.map((record: BalanceRecord) => (
-                <TableRow key={record.id} variant="resource">
-                  <TableCell>{formatDateTime(record.createdAt, emptyValueText)}</TableCell>
-                  {showSecondary ? (
-                    <>
-                      <TableCell>
-                        {formatUserReference(
-                          record.username,
-                          record.userId,
-                          workbench.users,
-                          emptyValueText,
-                        )}
-                      </TableCell>
-                      <TableCell>
-                        {record.type === 'recharge'
-                          ? t('billingPage.balance.types.recharge')
-                          : t('billingPage.balance.types.deduct')}
-                      </TableCell>
-                    </>
-                  ) : null}
-                  <TableCell
-                    className={cn(
-                      'font-medium tabular-nums',
-                      record.type === 'deduct'
-                        ? 'text-warning-foreground dark:text-warning'
-                        : 'text-success',
-                    )}
+              <TableSpacerRow height={balanceRows.paddingTop} colSpan={balanceColumns} />
+              {balanceRows.items.map(({ index }) => {
+                const record = workbench.balanceRecords[index]
+                return (
+                  <TableRow
+                    key={record.id}
+                    variant="resource"
+                    ref={balanceRows.measureRow}
+                    data-index={index}
                   >
-                    {formatSignedCreditAmount(
-                      record.type === 'deduct' ? -Math.abs(record.amount) : Math.abs(record.amount),
-                    )}
-                  </TableCell>
-                  {showSecondary ? (
-                    <>
-                      <TableCell className="tabular-nums">
-                        {formatCreditAmount(record.balanceBefore)}
-                      </TableCell>
-                      <TableCell className="tabular-nums">
-                        {formatCreditAmount(record.balanceAfter)}
-                      </TableCell>
-                    </>
-                  ) : null}
-                  {showSecondary ? (
-                    <>
-                      <TableCell>{record.operator || <EmptyValue />}</TableCell>
-                      <TableCell className="max-w-[260px] truncate">
-                        {record.note || <EmptyValue />}
-                      </TableCell>
-                    </>
-                  ) : null}
-                  <TableCell className="table-sticky-action-cell table-action-column-1 text-right transition-colors">
-                    <RowActions
-                      menuLabel={formatDateTime(record.createdAt, emptyValueText)}
-                      actions={[
-                        {
-                          id: 'view',
-                          label: t('billingPage.common.view'),
-                          icon: Eye,
-                          onSelect: () => onView(record),
-                        },
-                      ]}
-                    />
-                  </TableCell>
-                </TableRow>
-              ))}
+                    <TableCell className="whitespace-normal">
+                      {formatDateTime(record.createdAt, emptyValueText)}
+                    </TableCell>
+                    {showSecondary ? (
+                      <>
+                        <TableCell className="truncate">
+                          {formatUserReference(
+                            record.username,
+                            record.userId,
+                            workbench.users,
+                            emptyValueText,
+                          )}
+                        </TableCell>
+                        <TableCell className="truncate">
+                          {record.type === 'recharge'
+                            ? t('billingPage.balance.types.recharge')
+                            : t('billingPage.balance.types.deduct')}
+                        </TableCell>
+                      </>
+                    ) : null}
+                    <TableCell
+                      className={cn(
+                        'font-medium wrap-anywhere whitespace-normal tabular-nums',
+                        record.type === 'deduct'
+                          ? 'text-warning-foreground dark:text-warning'
+                          : 'text-success',
+                      )}
+                    >
+                      {formatSignedCreditAmount(
+                        record.type === 'deduct'
+                          ? -Math.abs(record.amount)
+                          : Math.abs(record.amount),
+                      )}
+                    </TableCell>
+                    {showSecondary ? (
+                      <>
+                        <TableCell className="wrap-anywhere whitespace-normal tabular-nums">
+                          {formatCreditAmount(record.balanceBefore)}
+                        </TableCell>
+                        <TableCell className="wrap-anywhere whitespace-normal tabular-nums">
+                          {formatCreditAmount(record.balanceAfter)}
+                        </TableCell>
+                      </>
+                    ) : null}
+                    {showSecondary ? (
+                      <>
+                        <TableCell className="truncate">
+                          {record.operator || <EmptyValue />}
+                        </TableCell>
+                        <TableCell className="truncate">{record.note || <EmptyValue />}</TableCell>
+                      </>
+                    ) : null}
+                    <TableCell className="table-sticky-action-cell table-action-column-1 text-right transition-colors">
+                      <RowActions
+                        menuLabel={formatDateTime(record.createdAt, emptyValueText)}
+                        actions={[
+                          {
+                            id: 'view',
+                            label: t('billingPage.common.view'),
+                            icon: Eye,
+                            onSelect: () => onView(record),
+                          },
+                        ]}
+                      />
+                    </TableCell>
+                  </TableRow>
+                )
+              })}
+              <TableSpacerRow height={balanceRows.paddingBottom} colSpan={balanceColumns} />
             </TableBody>
           </ContainedTable>
         </TableSurfaceContent>
       )}
     </TableSurface>
+  )
+}
+
+function UnpricedPolicy({ workbench }: { workbench: ReturnType<typeof useBillingWorkbench> }) {
+  const { t } = useTranslation()
+  const [confirm, setConfirm] = useState(false)
+  const [failure, setFailure] = useState<string | null>(null)
+  const {
+    billingSettings,
+    billingSettingsError,
+    billingSettingsLoading,
+    billingSettingsFetching,
+    dispatchSupport,
+  } = workbench
+  const allowed = billingSettings?.allowUnpricedModels
+  const unsupported = allowed === undefined || dispatchSupport === 'unsupported'
+  const writable = typeof allowed === 'boolean' && !unsupported && dispatchSupport !== 'storageOnly'
+  const warning =
+    dispatchSupport === 'nodeOnly'
+      ? t('pricingPolicy.nodeOnly')
+      : dispatchSupport === 'unknown'
+        ? t('pricingPolicy.unknown')
+        : null
+  const disabled =
+    !writable || workbench.mutating || billingSettingsFetching || !!billingSettingsError
+  const change = async (next: boolean) => {
+    if (disabled || next === allowed) return
+    setFailure(null)
+    try {
+      await workbench.updateBillingSettings({ allowUnpricedModels: next })
+      toast.success(t('pricingPolicy.saved'))
+    } catch (error) {
+      setFailure(
+        error instanceof BillingSettingsUnconfirmed
+          ? t('pricingPolicy.unconfirmed', { fields: t('pricingPolicy.title') })
+          : t(billingSettingsErrorKey(error, true)),
+      )
+    }
+  }
+
+  if (billingSettingsLoading) return <Skeleton className="mx-4 mb-4 h-12" />
+  if (billingSettingsError) return null
+  return (
+    <div className="mx-4 flex items-start justify-between gap-4 border-t py-4 sm:mx-5">
+      <div className="grid min-w-0 gap-1">
+        <p className="text-sm font-medium">{t('pricingPolicy.title')}</p>
+        <p className="text-muted-foreground text-xs leading-5" id="unpriced-description">
+          {t(
+            unsupported
+              ? 'operationState.unsupported'
+              : allowed === null
+                ? 'operationState.invalid'
+                : dispatchSupport === 'storageOnly'
+                  ? 'pricingPolicy.upgrade'
+                  : allowed
+                    ? 'pricingPolicy.allow'
+                    : 'pricingPolicy.restrict',
+          )}
+        </p>
+        {writable && warning ? (
+          <p className="text-warning-foreground text-xs" id="unpriced-warning">
+            {warning}
+          </p>
+        ) : null}
+        {failure ? (
+          <p role="alert" className="text-destructive text-xs">
+            {failure}
+          </p>
+        ) : null}
+      </div>
+      {typeof allowed === 'boolean' && !unsupported ? (
+        <label className="control-md flex shrink-0 items-center px-0">
+          {writable ? (
+            <span className="text-muted-foreground">
+              {t(allowed ? 'common.enabled' : 'common.disabled')}
+            </span>
+          ) : null}
+          <Switch
+            aria-label={t('pricingPolicy.title')}
+            aria-describedby={
+              writable && warning ? 'unpriced-description unpriced-warning' : 'unpriced-description'
+            }
+            checked={allowed}
+            disabled={disabled}
+            onCheckedChange={(next) => {
+              if (next) void change(true)
+              else setConfirm(true)
+            }}
+          />
+        </label>
+      ) : null}
+      <AlertDialog open={confirm && allowed === true && writable} onOpenChange={setConfirm}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('pricingPolicy.confirm')}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t('pricingPolicy.restrict')} {warning}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
+            <AlertDialogAction disabled={disabled} onClick={() => void change(false)}>
+              {t('pricingPolicy.applyRestriction')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
   )
 }
 
@@ -1181,26 +1374,19 @@ function ModelPricesTab({
   const [sourceFilter, setSourceFilter] = useState<'all' | ModelPriceSource>('all')
   const [stateFilter, setStateFilter] = useState<'all' | 'enabled' | 'disabled'>('all')
   const [baseline, setBaseline] = useState(workbench.billingSettings)
-  const [allowUnpriced, setAllowUnpriced] = useState<boolean>()
   const saved = tierPolicyDialogOpen ? baseline : workbench.billingSettings
-  const canChangeUnpriced =
-    typeof saved?.allowUnpricedModels === 'boolean' && workbench.dispatchSupport !== 'storageOnly'
-  const unpricedDirty =
-    canChangeUnpriced && allowUnpriced !== undefined && allowUnpriced !== saved?.allowUnpricedModels
-  const turningOff = unpricedDirty && !allowUnpriced
   const changedElsewhere =
     tierPolicyDialogOpen &&
-    (
-      ['modelSource', 'serviceTierSource', 'publicModelPricing', 'allowUnpricedModels'] as const
-    ).some((key) => saved?.[key] !== workbench.billingSettings?.[key])
+    (['modelSource', 'serviceTierSource', 'publicModelPricing'] as const).some(
+      (key) => saved?.[key] !== workbench.billingSettings?.[key],
+    )
   const savedModelSource = saved?.modelSource ?? 'request'
   const savedTierSource = saved?.serviceTierSource ?? 'request'
   const savedPublicModelPricing = saved?.publicModelPricing ?? false
   const modelSourceDirty = modelSourceDraft !== savedModelSource
   const tierSourceDirty = tierSourceDraft !== savedTierSource
   const publicModelPricingDirty = publicModelPricingDraft !== savedPublicModelPricing
-  const settingsDirty =
-    unpricedDirty || modelSourceDirty || tierSourceDirty || publicModelPricingDirty
+  const settingsDirty = modelSourceDirty || tierSourceDirty || publicModelPricingDirty
   const responseTierDiagnosticsUnavailable =
     Boolean(workbench.billingTierDiagnosticsError) ||
     workbench.billingTierDiagnostics?.supported === false ||
@@ -1234,6 +1420,15 @@ function ModelPricesTab({
     [priceSearch, sourceFilter, stateFilter, tierFilter, workbench.modelPrices],
   )
 
+  const priceScrollRef = useRef<HTMLDivElement>(null)
+  const priceRows = useVirtualTableRows({
+    scrollRef: priceScrollRef,
+    rowCount: visibleModelPrices.length,
+    estimatedRowHeight: showSecondary ? 70 : 84,
+    resetKey: JSON.stringify([priceSearch, sourceFilter, stateFilter, tierFilter]),
+  })
+  const priceColumns = showSecondary ? 12 : 3
+
   const saveTierSource = async () => {
     if (changedElsewhere || workbench.billingSettingsFetching || workbench.mutating) return
     setSettingsError(null)
@@ -1241,7 +1436,6 @@ function ModelPricesTab({
       ...(modelSourceDirty ? { modelSource: modelSourceDraft } : {}),
       ...(tierSourceDirty ? { serviceTierSource: tierSourceDraft } : {}),
       ...(publicModelPricingDirty ? { publicModelPricing: publicModelPricingDraft } : {}),
-      ...(unpricedDirty ? { allowUnpricedModels: allowUnpriced } : {}),
     }
     try {
       await workbench.updateBillingSettings(update)
@@ -1249,7 +1443,7 @@ function ModelPricesTab({
       setTierPolicyDialogOpen(false)
       setConfirmTierSourceChange(false)
     } catch (error) {
-      let message = error instanceof Error ? error.message : t('billingPage.toast.actionFailed')
+      let message = t(billingSettingsErrorKey(error, true))
       if (error instanceof BillingSettingsUnconfirmed) {
         const labels = {
           modelSource: t('billingPage.settings.modelSource'),
@@ -1280,7 +1474,7 @@ function ModelPricesTab({
       (workbench.billingTierDiagnostics?.supported &&
         workbench.billingTierDiagnostics.fallbackRequests > 0))
   const requestTierSourceSave = () => {
-    if (turningOff || confirmTier) {
+    if (confirmTier) {
       setConfirmTierSourceChange(true)
       return
     }
@@ -1305,108 +1499,115 @@ function ModelPricesTab({
     void copyText(value).then(() => toast.success(t('billingPage.toast.copied')))
   }
 
-  if (workbench.modelPricesLoading) return <Skeleton className="h-[420px] rounded-lg" />
-  if (workbench.modelPricesError) {
-    return (
-      <ErrorNotice
-        message={workbench.modelPricesError}
-        fallback={t('billingPage.error.description')}
-      />
-    )
-  }
-
-  return (
-    <>
-      <section
-        className="border-info/30 bg-info/5 overflow-hidden border-y sm:rounded-md sm:border"
-        aria-labelledby="tier-policy-title"
-      >
-        <div className="flex flex-col gap-4 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
-          <div className="flex min-w-0 items-start gap-3">
-            <div className="border-info/30 bg-info/10 text-info flex size-9 shrink-0 items-center justify-center rounded-md border">
-              <Route className="size-4" aria-hidden="true" />
+  const policySection = (
+    <section
+      className="border-info/30 bg-info/5 overflow-hidden border-y sm:rounded-md sm:border"
+      aria-labelledby="tier-policy-title"
+    >
+      <div className="flex flex-col gap-4 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+        <div className="flex min-w-0 items-start gap-3">
+          <div className="border-info/30 bg-info/10 text-info flex size-9 shrink-0 items-center justify-center rounded-md border">
+            <Route className="size-4" aria-hidden="true" />
+          </div>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 id="tier-policy-title" className="text-sm font-semibold">
+                {t('billingPage.settings.runtimeContextTitle')}
+              </h2>
+              <span className="bg-info/10 text-info rounded-md px-2 py-0.5 text-[11px] font-medium">
+                {t('billingPage.settings.globalBadge')}
+              </span>
+              {supportsRuleScopes ? (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <button
+                      type="button"
+                      className="border-info/25 bg-background text-info hover:bg-info/10 focus-visible:ring-ring/50 inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors focus-visible:ring-[3px] focus-visible:outline-none"
+                      aria-label={t('billingPage.settings.capabilityDetails')}
+                    >
+                      {t('billingPage.settings.scopedPricingSupported')}
+                      <Info className="size-3" aria-hidden="true" />
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent className="max-w-72">
+                    {t('billingPage.settings.schemaVersionTechnical', {
+                      version: workbench.modelPriceSchemaVersion ?? t('billingPage.common.legacy'),
+                    })}
+                  </TooltipContent>
+                </Tooltip>
+              ) : null}
             </div>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 id="tier-policy-title" className="text-sm font-semibold">
-                  {t('billingPage.settings.runtimeContextTitle')}
-                </h2>
-                <span className="bg-info/10 text-info rounded-md px-2 py-0.5 text-[11px] font-medium">
-                  {t('billingPage.settings.globalBadge')}
-                </span>
-                {supportsRuleScopes ? (
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <button
-                        type="button"
-                        className="border-info/25 bg-background text-info hover:bg-info/10 focus-visible:ring-ring/50 inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors focus-visible:ring-[3px] focus-visible:outline-none"
-                        aria-label={t('billingPage.settings.capabilityDetails')}
-                      >
-                        {t('billingPage.settings.scopedPricingSupported')}
-                        <Info className="size-3" aria-hidden="true" />
-                      </button>
-                    </TooltipTrigger>
-                    <TooltipContent className="max-w-72">
-                      {t('billingPage.settings.schemaVersionTechnical', {
-                        version:
-                          workbench.modelPriceSchemaVersion ?? t('billingPage.common.legacy'),
-                      })}
-                    </TooltipContent>
-                  </Tooltip>
-                ) : null}
-              </div>
+            {saved && !workbench.billingSettingsError ? (
               <p className="text-foreground mt-1 text-sm font-medium">
                 {t('billingPage.settings.currentRuntimeSource', {
                   source: `${t(`billingPage.settings.model_${savedModelSource}`)} / ${t(`billingPage.settings.${savedTierSource}`)}`,
                 })}
               </p>
-              <p className="text-muted-foreground mt-1 max-w-3xl text-xs leading-5">
-                {supportsRuleScopes
-                  ? t('billingPage.settings.runtimeContextDescription')
-                  : t('billingPage.settings.legacyModeHint')}
-              </p>
-            </div>
+            ) : null}
+            <p className="text-muted-foreground mt-1 max-w-3xl text-xs leading-5">
+              {supportsRuleScopes
+                ? t('billingPage.settings.runtimeContextDescription')
+                : t('billingPage.settings.legacyModeHint')}
+            </p>
           </div>
-          {workbench.billingSettings?.supported &&
-          (supportsRuleScopes || workbench.billingSettings.allowUnpricedModels !== undefined) ? (
+        </div>
+        {workbench.billingSettings?.supported &&
+        (supportsRuleScopes || workbench.billingSettings.allowUnpricedModels !== undefined) ? (
+          <Button
+            type="button"
+            variant="outline"
+            className="shrink-0"
+            disabled={
+              workbench.billingSettingsFetching ||
+              workbench.mutating ||
+              Boolean(workbench.billingSettingsError)
+            }
+            onClick={() => {
+              setBaseline(workbench.billingSettings)
+              setPublicModelPricingDraft(savedPublicModelPricing)
+              setModelSourceDraft(savedModelSource)
+              setTierSourceDraft(savedTierSource)
+              setSettingsError(null)
+              setTierPolicyDialogOpen(true)
+            }}
+          >
+            <Pencil className="size-4" aria-hidden="true" />
+            {t('billingPage.settings.configure')}
+          </Button>
+        ) : workbench.billingSettingsLoading ? (
+          <Skeleton className="h-9 w-28 shrink-0 rounded-md" />
+        ) : null}
+      </div>
+      {workbench.billingSettingsError ? (
+        <div className="mx-4 mb-4 flex flex-wrap items-center gap-2 text-sm sm:mx-5" role="alert">
+          <span>{t(workbench.billingSettingsError)}</span>
+          {workbench.billingSettingsError === 'operationState.unavailable' ||
+          workbench.billingSettingsError === 'operationState.invalid' ? (
             <Button
               type="button"
-              variant="outline"
-              className="shrink-0"
-              disabled={
-                workbench.billingSettingsFetching ||
-                workbench.mutating ||
-                Boolean(workbench.billingSettingsError)
-              }
-              onClick={() => {
-                setBaseline(workbench.billingSettings)
-                setPublicModelPricingDraft(savedPublicModelPricing)
-                setAllowUnpriced(saved?.allowUnpricedModels ?? undefined)
-                setModelSourceDraft(savedModelSource)
-                setTierSourceDraft(savedTierSource)
-                setSettingsError(null)
-                setTierPolicyDialogOpen(true)
-              }}
+              variant="text"
+              disabled={workbench.billingSettingsFetching}
+              onClick={() => void workbench.refreshBillingSettings()}
             >
-              <Pencil className="size-4" aria-hidden="true" />
-              {t('billingPage.settings.configure')}
+              {t('operationState.retry')}
             </Button>
-          ) : workbench.billingSettingsLoading ? (
-            <Skeleton className="h-9 w-28 shrink-0 rounded-md" />
           ) : null}
         </div>
-        {supportsRuleScopes && workbench.billingSettings?.supported === false ? (
-          <p className="border-warning/30 bg-warning/10 text-warning mx-4 mb-4 rounded-md border px-3 py-2 text-xs sm:mx-5">
-            {t('billingPage.settings.unsupported')}
-          </p>
-        ) : null}
-        {supportsRuleScopes && workbench.billingSettingsError ? (
-          <p className="text-destructive mx-4 mb-4 text-xs sm:mx-5" role="alert">
-            {workbench.billingSettingsError}
-          </p>
-        ) : null}
-      </section>
-
+      ) : (
+        <UnpricedPolicy key={workbench.settingsScope} workbench={workbench} />
+      )}
+    </section>
+  )
+  function renderPriceTable() {
+    if (workbench.modelPricesLoading) return <Skeleton className="h-[420px] rounded-lg" />
+    if (workbench.modelPricesError)
+      return (
+        <ErrorNotice
+          message={workbench.modelPricesError}
+          fallback={t('billingPage.error.description')}
+        />
+      )
+    return (
       <TableSurface>
         <TableSurfaceHeader
           title={t('billingPage.prices.title')}
@@ -1523,16 +1724,37 @@ function ModelPricesTab({
               }
             />
           ) : (
-            <ContainedTable className="min-w-[1260px]" containerClassName="rounded-md border">
-              <TableHeader className={stickyTableHeaderClassName}>
+            <ContainedTable
+              containerRef={priceScrollRef}
+              className="table-fixed"
+              containerClassName="rounded-md border"
+            >
+              <colgroup>
+                {showSecondary ? <col className="w-44" /> : null}
+                <col className={showSecondary ? 'w-56' : undefined} />
+                <col className="w-20 sm:w-40" />
+                {showSecondary ? (
+                  <>
+                    <col className="w-48" />
+                    <col className="w-32" />
+                    <col className="w-32" />
+                    <col className="w-32" />
+                    <col className="w-44" />
+                    <col className="w-32" />
+                    <col className="w-40" />
+                  </>
+                ) : null}
+                {showSecondary ? <col className="w-48" /> : null}
+                <col className="table-action-column-2" />
+              </colgroup>
+              <TableHeader className={cn(stickyTableHeaderClassName, '[&_th]:whitespace-normal')}>
                 <TableRow variant="static">
                   {showSecondary ? (
-                    <TableHead className="min-w-[190px]">
-                      {t('billingPage.prices.columns.provider')}
-                    </TableHead>
+                    <TableHead>{t('billingPage.prices.columns.provider')}</TableHead>
                   ) : null}
-                  <TableHead className={showSecondary ? 'min-w-[220px]' : undefined}>
-                    {t('billingPage.prices.columns.model')}
+                  <TableHead>{t('billingPage.prices.columns.model')}</TableHead>
+                  <TableHead className="text-center sm:text-left">
+                    {t('billingPage.prices.columns.state')}
                   </TableHead>
                   {showSecondary ? (
                     <>
@@ -1545,127 +1767,154 @@ function ModelPricesTab({
                       <TableHead>{t('billingPage.prices.columns.source')}</TableHead>
                     </>
                   ) : null}
-                  <TableHead className={showSecondary ? undefined : 'w-24'}>
-                    {t('billingPage.prices.columns.state')}
-                  </TableHead>
                   {showSecondary ? (
                     <TableHead>{t('billingPage.prices.columns.updatedAt')}</TableHead>
                   ) : null}
                   <TableHead className="table-sticky-action-head table-action-column-2 text-right">
-                    {t('billingPage.common.actions')}
+                    <span className="sr-only sm:not-sr-only">
+                      {t('billingPage.common.actions')}
+                    </span>
                   </TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {visibleModelPrices.map((resource) => (
-                  <TableRow key={resource.id} variant="resource">
-                    {showSecondary ? (
-                      <TableCell className="min-w-[190px]">{resource.provider}</TableCell>
-                    ) : null}
-                    <TableCell
-                      className={showSecondary ? 'max-w-[220px] min-w-[220px]' : 'max-w-0'}
+                <TableSpacerRow height={priceRows.paddingTop} colSpan={priceColumns} />
+                {priceRows.items.map(({ index }) => {
+                  const resource = visibleModelPrices[index]
+                  return (
+                    <TableRow
+                      key={resource.id}
+                      variant="resource"
+                      ref={priceRows.measureRow}
+                      data-index={index}
                     >
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        <span className="min-w-0 truncate font-mono text-xs">{resource.model}</span>
-                        {resource.model ? (
-                          <Button
-                            type="button"
-                            variant="text"
-                            size="icon-xs"
-                            onClick={() => copy(resource.model)}
-                          >
-                            <Copy className="size-3" aria-hidden="true" />
-                            <span className="sr-only">{t('billingPage.common.copy')}</span>
-                          </Button>
+                      {showSecondary ? (
+                        <TableCell className="truncate" title={resource.provider}>
+                          {resource.provider}
+                        </TableCell>
+                      ) : null}
+                      <TableCell title={formatModelPriceIdentity(resource, t)}>
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <span className="min-w-0 truncate font-mono text-xs">
+                            {resource.model}
+                          </span>
+                          {resource.model ? (
+                            <Button
+                              type="button"
+                              variant="text"
+                              size="icon-xs"
+                              onClick={() => copy(resource.model)}
+                            >
+                              <Copy className="size-3" aria-hidden="true" />
+                              <span className="sr-only">{t('billingPage.common.copy')}</span>
+                            </Button>
+                          ) : null}
+                        </div>
+                        {!showSecondary ? (
+                          <p className="text-muted-foreground text-xs wrap-anywhere whitespace-normal">
+                            {resource.provider} · {formatServiceTier(resource.serviceTier, t)} ·{' '}
+                            {formatContextBand(resource.minInputTokens, t)}
+                          </p>
                         ) : null}
-                      </div>
-                    </TableCell>
-                    {showSecondary ? (
-                      <>
-                        <TableCell className="min-w-[170px]">
-                          {supportsRuleScopes ? (
-                            <div className="grid gap-1 text-xs">
-                              <span className="bg-muted w-fit rounded-md px-2 py-1 font-medium">
-                                {formatServiceTier(resource.serviceTier, t)}
+                      </TableCell>
+                      <TableCell>
+                        <StateToggle
+                          enabled={resource.enabled}
+                          disabled={workbench.mutating}
+                          label={t('billingPage.prices.actions.toggleState', {
+                            model: formatModelPriceIdentity(resource, t),
+                          })}
+                          onToggle={() => onToggle(resource)}
+                        />
+                      </TableCell>
+                      {showSecondary ? (
+                        <>
+                          <TableCell className="wrap-anywhere whitespace-normal">
+                            {supportsRuleScopes ? (
+                              <div className="grid gap-1 text-xs">
+                                <span className="bg-muted w-fit rounded-md px-2 py-1 font-medium">
+                                  {formatServiceTier(resource.serviceTier, t)}
+                                </span>
+                                <span className="text-muted-foreground">
+                                  {formatContextBand(resource.minInputTokens, t)}
+                                </span>
+                              </div>
+                            ) : (
+                              <span className="text-muted-foreground text-xs">
+                                {t('billingPage.prices.scope.flatPrice')}
                               </span>
-                              <span className="text-muted-foreground">
-                                {formatContextBand(resource.minInputTokens, t)}
-                              </span>
-                            </div>
-                          ) : (
-                            <span className="text-muted-foreground text-xs">
-                              {t('billingPage.prices.scope.flatPrice')}
-                            </span>
-                          )}
+                            )}
+                          </TableCell>
+                          <TableCell className="tabular-nums">
+                            {formatModelPrice(resource.inputPricePerMillion)}
+                          </TableCell>
+                          <TableCell className="tabular-nums">
+                            {formatModelPrice(resource.outputPricePerMillion)}
+                          </TableCell>
+                          <TableCell className="tabular-nums">
+                            {formatModelPrice(resource.cacheReadPricePerMillion)}
+                          </TableCell>
+                          <TableCell>
+                            <CacheWritePriceValue
+                              value={resource.cacheWritePricePerMillion}
+                              t={t}
+                              className="whitespace-normal"
+                            />
+                          </TableCell>
+                          <TableCell className="tabular-nums">
+                            {formatModelPrice(resource.requestPrice)}
+                          </TableCell>
+                          <TableCell>
+                            {t(`billingPage.prices.sources.${resource.source}`)}
+                          </TableCell>
+                        </>
+                      ) : null}
+                      {showSecondary ? (
+                        <TableCell className="whitespace-normal">
+                          {formatDateTime(resource.updatedAt, emptyValueText)}
                         </TableCell>
-                        <TableCell className="tabular-nums">
-                          {formatModelPrice(resource.inputPricePerMillion)}
-                        </TableCell>
-                        <TableCell className="tabular-nums">
-                          {formatModelPrice(resource.outputPricePerMillion)}
-                        </TableCell>
-                        <TableCell className="tabular-nums">
-                          {formatModelPrice(resource.cacheReadPricePerMillion)}
-                        </TableCell>
-                        <TableCell>
-                          <CacheWritePriceValue
-                            value={resource.cacheWritePricePerMillion}
-                            t={t}
-                            className="whitespace-nowrap"
-                          />
-                        </TableCell>
-                        <TableCell className="tabular-nums">
-                          {formatModelPrice(resource.requestPrice)}
-                        </TableCell>
-                        <TableCell>{t(`billingPage.prices.sources.${resource.source}`)}</TableCell>
-                      </>
-                    ) : null}
-                    <TableCell>
-                      <StateToggle
-                        enabled={resource.enabled}
-                        disabled={workbench.mutating}
-                        label={t('billingPage.prices.actions.toggleState', {
-                          model: formatModelPriceIdentity(resource, t),
-                        })}
-                        onToggle={() => onToggle(resource)}
-                      />
-                    </TableCell>
-                    {showSecondary ? (
-                      <TableCell>{formatDateTime(resource.updatedAt, emptyValueText)}</TableCell>
-                    ) : null}
-                    <TableCell className="table-sticky-action-cell table-action-column-2 text-right transition-colors">
-                      <RowActions
-                        menuLabel={formatModelPriceIdentity(resource, t)}
-                        actions={[
-                          {
-                            id: 'edit',
-                            label: t('billingPage.common.edit'),
-                            ariaLabel: t('billingPage.prices.actions.editExact', {
-                              rule: formatModelPriceIdentity(resource, t),
-                            }),
-                            icon: Pencil,
-                            onSelect: () => onEdit(resource),
-                          },
-                          {
-                            id: 'delete',
-                            label: t('billingPage.common.delete'),
-                            ariaLabel: t('billingPage.prices.actions.deleteExact', {
-                              rule: formatModelPriceIdentity(resource, t),
-                            }),
-                            icon: Trash2,
-                            tone: 'destructive',
-                            onSelect: () => onDelete(resource),
-                          },
-                        ]}
-                      />
-                    </TableCell>
-                  </TableRow>
-                ))}
+                      ) : null}
+                      <TableCell className="table-sticky-action-cell table-action-column-2 text-right transition-colors">
+                        <RowActions
+                          menuLabel={formatModelPriceIdentity(resource, t)}
+                          actions={[
+                            {
+                              id: 'edit',
+                              label: t('billingPage.common.edit'),
+                              ariaLabel: t('billingPage.prices.actions.editExact', {
+                                rule: formatModelPriceIdentity(resource, t),
+                              }),
+                              icon: Pencil,
+                              onSelect: () => onEdit(resource),
+                            },
+                            {
+                              id: 'delete',
+                              label: t('billingPage.common.delete'),
+                              ariaLabel: t('billingPage.prices.actions.deleteExact', {
+                                rule: formatModelPriceIdentity(resource, t),
+                              }),
+                              icon: Trash2,
+                              tone: 'destructive',
+                              onSelect: () => onDelete(resource),
+                            },
+                          ]}
+                        />
+                      </TableCell>
+                    </TableRow>
+                  )
+                })}
+                <TableSpacerRow height={priceRows.paddingBottom} colSpan={priceColumns} />
               </TableBody>
             </ContainedTable>
           )}
         </TableSurfaceContent>
       </TableSurface>
+    )
+  }
+  return (
+    <>
+      {policySection}
+      {renderPriceTable()}
 
       <Dialog
         open={tierPolicyDialogOpen}
@@ -1728,36 +1977,6 @@ function ModelPricesTab({
                   </label>
                 ))}
               </RadioGroup>
-            </div>
-
-            <div className="border-border flex items-start justify-between gap-3 rounded-md border p-3">
-              <div className="grid min-w-0 gap-1">
-                <span className="text-sm font-medium">{t('pricingPolicy.title')}</span>
-                <p className="text-muted-foreground text-xs leading-5">
-                  {t(
-                    saved?.allowUnpricedModels === null
-                      ? 'operationState.invalid'
-                      : saved?.allowUnpricedModels === undefined
-                        ? 'operationState.unsupported'
-                        : workbench.dispatchSupport === 'storageOnly'
-                          ? 'pricingPolicy.upgrade'
-                          : allowUnpriced
-                            ? 'pricingPolicy.allow'
-                            : 'pricingPolicy.restrict',
-                  )}
-                </p>
-                {canChangeUnpriced && workbench.dispatchSupport === 'unknown' ? (
-                  <p className="text-warning-foreground text-xs">{t('pricingPolicy.unknown')}</p>
-                ) : null}
-              </div>
-              {typeof saved?.allowUnpricedModels === 'boolean' ? (
-                <Switch
-                  checked={allowUnpriced ?? saved.allowUnpricedModels}
-                  disabled={!canChangeUnpriced || workbench.mutating}
-                  onCheckedChange={setAllowUnpriced}
-                  aria-label={t('pricingPolicy.title')}
-                />
-              ) : null}
             </div>
 
             <div className="border-border flex items-start justify-between gap-3 rounded-md border px-3 py-3">
@@ -1825,14 +2044,6 @@ function ModelPricesTab({
               <div className="bg-muted/40 text-meta grid gap-2 rounded-md px-3 py-2" role="status">
                 <p className="text-muted-foreground">{t('billingPage.settings.proposedValue')}</p>
                 <dl className="grid gap-1">
-                  {unpricedDirty ? (
-                    <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-                      <dt className="text-muted-foreground">{t('pricingPolicy.title')}</dt>
-                      <dd className="font-medium">
-                        {t(allowUnpriced ? 'common.enabled' : 'common.disabled')}
-                      </dd>
-                    </div>
-                  ) : null}
                   {publicModelPricingDirty ? (
                     <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
                       <dt className="text-muted-foreground">
@@ -1908,7 +2119,8 @@ function ModelPricesTab({
             ) : null}
             {settingsError || workbench.billingSettingsError ? (
               <p className="text-destructive text-xs" role="alert">
-                {settingsError || workbench.billingSettingsError}
+                {settingsError ||
+                  (workbench.billingSettingsError && t(workbench.billingSettingsError))}
               </p>
             ) : null}
           </div>
@@ -1950,13 +2162,8 @@ function ModelPricesTab({
       <AlertDialog open={confirmTierSourceChange} onOpenChange={setConfirmTierSourceChange}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>
-              {t(
-                turningOff ? 'pricingPolicy.confirm' : 'billingPage.settings.confirmResponseTitle',
-              )}
-            </AlertDialogTitle>
+            <AlertDialogTitle>{t('billingPage.settings.confirmResponseTitle')}</AlertDialogTitle>
             <AlertDialogDescription>
-              {turningOff ? t('pricingPolicy.restrict') : null}{' '}
               {confirmTier
                 ? responseTierDiagnosticsUnavailable
                   ? t('billingPage.settings.confirmResponseUnknownDescription')
@@ -1973,11 +2180,7 @@ function ModelPricesTab({
               disabled={changedElsewhere || workbench.mutating || workbench.billingSettingsFetching}
               onClick={() => void saveTierSource()}
             >
-              {t(
-                turningOff
-                  ? 'billingPage.common.save'
-                  : 'billingPage.settings.confirmResponseAction',
-              )}
+              {t('billingPage.settings.confirmResponseAction')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -1986,7 +2189,13 @@ function ModelPricesTab({
   )
 }
 
-function ChargeDetailSheet({ record, users }: { record: ChargeRecord; users: UserResource[] }) {
+export function ChargeDetailSheet({
+  record,
+  users,
+}: {
+  record: ChargeRecord
+  users: UserResource[]
+}) {
   const { t } = useTranslation()
   const unpricedMessage = chargeMessage(record, t)
   const copy = (value: string) => {
@@ -2005,9 +2214,13 @@ function ChargeDetailSheet({ record, users }: { record: ChargeRecord; users: Use
     [t('billingPage.chargeDetail.originalModel'), record.originalModel, true],
     [t('billingPage.chargeDetail.actualModel'), record.actualModel, true],
     [t('billingPage.chargeDetail.endpoint'), record.endpoint, true],
-    [t('billingPage.chargeDetail.inputTokens'), formatNumber(record.inputTokens), false],
-    [t('billingPage.chargeDetail.outputTokens'), formatNumber(record.outputTokens), false],
-    [t('billingPage.chargeDetail.cacheTokens'), formatNumber(record.cacheTokens), false],
+    [t('billingPage.chargeDetail.inputTokens'), formatRecordedCount(record.inputTokens, t), false],
+    [
+      t('billingPage.chargeDetail.outputTokens'),
+      formatRecordedCount(record.outputTokens, t),
+      false,
+    ],
+    [t('billingPage.chargeDetail.cacheTokens'), formatRecordedCount(record.cacheTokens, t), false],
     [t('billingPage.chargeDetail.matchedPriceRule'), record.matchedPriceRule, true],
     [t('billingPage.chargeDetail.selectedTier'), record.priceSnapshot.serviceTier, false],
     [
@@ -2084,44 +2297,36 @@ function ChargeDetailSheet({ record, users }: { record: ChargeRecord; users: Use
       </div>
       <div className="rounded-md border p-3">
         <h3 className="text-sm font-semibold">{t('billingPage.chargeDetail.priceSnapshot')}</h3>
-        <div className="mt-3 grid gap-2 text-sm">
-          <div className="flex justify-between gap-3">
-            <span className="text-muted-foreground">{t('billingPage.prices.columns.input')}</span>
-            <span className="tabular-nums">
-              {formatModelPrice(record.priceSnapshot.inputPricePerMillion)}
-            </span>
-          </div>
-          <div className="flex justify-between gap-3">
-            <span className="text-muted-foreground">{t('billingPage.prices.columns.output')}</span>
-            <span className="tabular-nums">
-              {formatModelPrice(record.priceSnapshot.outputPricePerMillion)}
-            </span>
-          </div>
-          <div className="flex justify-between gap-3">
-            <span className="text-muted-foreground">
-              {t('billingPage.prices.columns.cacheRead')}
-            </span>
-            <span className="tabular-nums">
-              {formatModelPrice(record.priceSnapshot.cacheReadPricePerMillion)}
-            </span>
-          </div>
-          <div className="flex justify-between gap-3">
-            <span className="text-muted-foreground">
-              {t('billingPage.prices.columns.cacheWrite')}
-            </span>
-            <CacheWritePriceValue
-              value={record.priceSnapshot.cacheWritePricePerMillion}
-              t={t}
-              className="max-w-[60%] justify-end text-right"
-            />
-          </div>
-          <div className="flex justify-between gap-3">
-            <span className="text-muted-foreground">{t('billingPage.prices.columns.request')}</span>
-            <span className="tabular-nums">
-              {formatModelPrice(record.priceSnapshot.requestPrice)}
-            </span>
-          </div>
-        </div>
+        {record.priceSnapshot.recorded ? (
+          <dl className="mt-3 grid gap-2 text-sm">
+            {(
+              [
+                ['input', record.priceSnapshot.inputPricePerMillion],
+                ['output', record.priceSnapshot.outputPricePerMillion],
+                ['cacheRead', record.priceSnapshot.cacheReadPricePerMillion],
+                ['cacheWrite', record.priceSnapshot.cacheWritePricePerMillion],
+                ['request', record.priceSnapshot.requestPrice],
+              ] as const
+            ).map(([label, value]) => (
+              <div key={label} className="flex justify-between gap-3">
+                <dt className="text-muted-foreground">
+                  {t('billingPage.prices.columns.' + label)}
+                </dt>
+                <dd className="tabular-nums">
+                  {value == null ? (
+                    t('emptyValue.notRecorded')
+                  ) : label === 'cacheWrite' ? (
+                    <CacheWritePriceValue value={value} t={t} />
+                  ) : (
+                    formatModelPrice(value)
+                  )}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        ) : (
+          <p className="text-muted-foreground mt-2 text-sm">{t('emptyValue.notRecorded')}</p>
+        )}
       </div>
       {record.priceSnapshot.tokenBuckets ? (
         <div className="rounded-md border p-3">
@@ -2140,7 +2345,7 @@ function ChargeDetailSheet({ record, users }: { record: ChargeRecord; users: Use
                   {t(`billingPage.chargeDetail.buckets.${label}`)}
                 </span>
                 <span className="tabular-nums">
-                  {formatNumber(record.priceSnapshot.tokenBuckets?.[key] ?? 0)}
+                  {formatRecordedCount(record.priceSnapshot.tokenBuckets?.[key], t)}
                 </span>
               </div>
             ))}
@@ -2226,6 +2431,7 @@ function ModelPriceSheet({
   candidatesError,
   candidatesIssue,
   schemaVersion,
+  advancedPricing,
   tierSource,
   mutating,
   onCancel,
@@ -2241,6 +2447,7 @@ function ModelPriceSheet({
   candidatesError: string | null
   candidatesIssue: string | null
   schemaVersion: number | null
+  advancedPricing: boolean
   tierSource: BillingServiceTierSource | null
   mutating: boolean
   onCancel: () => void
@@ -2379,7 +2586,7 @@ function ModelPriceSheet({
     setError(null)
     try {
       const { minInputTokens, ...priceValues } = parsedPrices
-      const advanced = parseAdvancedPrices(advancedDraft, resource?.advanced)
+      const advanced = advancedPricing ? parseAdvancedPrices(advancedDraft, resource?.advanced) : {}
       if (!advanced) {
         setError(t('advancedPrice.invalid'))
         return
@@ -2802,12 +3009,16 @@ function ModelPriceSheet({
             ))}
           </div>
         </section>
-        <AdvancedPriceEditor
-          draft={advancedDraft}
-          onChange={setAdvancedDraft}
-          original={resource?.advanced}
-          disabled={mutating}
-        />
+        {advancedPricing ? (
+          <AdvancedPriceEditor
+            draft={advancedDraft}
+            onChange={setAdvancedDraft}
+            original={resource?.advanced}
+            disabled={mutating}
+          />
+        ) : (
+          <p className="text-muted-foreground text-sm">{t('advancedPrice.unavailable')}</p>
+        )}
         <section className="grid gap-3 rounded-md border px-3 py-3">
           <div>
             <h3 className="text-sm font-semibold">{t('billingPage.prices.form.state')}</h3>
@@ -3346,6 +3557,7 @@ export function BillingWorkbenchPage() {
               ) : null}
               {sheetMode.type === 'model-price-import' ? (
                 <ModelPriceImportSheet
+                  key={workbench.modelPriceImportSession}
                   candidates={workbench.modelPriceCandidates}
                   candidatesLoading={workbench.modelPriceCandidatesLoading}
                   candidatesFetching={workbench.modelPriceCandidatesFetching}
@@ -3356,6 +3568,8 @@ export function BillingWorkbenchPage() {
                   tierSource={workbench.billingSettings?.serviceTierSource ?? null}
                   entryIntent={sheetMode.intent}
                   serverEnabled={workbench.modelPriceImportServerEnabled}
+                  supportsInline={workbench.catalogJson}
+                  supportsCachePolicy={workbench.importCachePrices}
                   preferenceScope={workbench.modelPriceImportPreferenceScope}
                   initialOverwriteMode={sheetMode.initialOverwriteMode}
                   initialTargetFilter={sheetMode.initialTargetFilter}
@@ -3474,6 +3688,7 @@ export function BillingWorkbenchPage() {
                   candidatesIssue={modelPriceCandidatesIssue}
                   schemaVersion={workbench.modelPriceSchemaVersion}
                   tierSource={workbench.billingSettings?.serviceTierSource ?? null}
+                  advancedPricing={workbench.advancedPricing}
                   mutating={workbench.mutating}
                   onCancel={closeSheet}
                   onRetryCandidates={() => {

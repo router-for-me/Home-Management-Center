@@ -49,3 +49,20 @@ export function resolveModelPriceImportSelection(
   }
   return selected
 }
+
+// A server preview only covers the current targets. Revalidate their actions
+// without dropping choices for other providers or granting a new overwrite.
+export function reconcileModelPriceImportSelection(
+  rows: readonly SelectionRow[],
+  selection: ModelPriceImportSelection | null,
+) {
+  if (selection === null) return null
+  const next = new Map(selection)
+  const applicable = resolveModelPriceImportSelection(rows, selection)
+  for (const { key } of rows) {
+    const action = applicable.get(key)
+    if (action) next.set(key, action)
+    else next.delete(key)
+  }
+  return next
+}

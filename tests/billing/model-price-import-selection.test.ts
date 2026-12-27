@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 
 import { createBillingModelPriceCandidateId } from '../../src/lib/billing/model-price-candidates'
 import {
+  reconcileModelPriceImportSelection,
   resolveModelPriceImportSelection,
   selectModelPriceImportTargetDefaults,
 } from '../../src/lib/billing/model-price-import-selection'
@@ -22,6 +23,37 @@ function row(
 
 const before = [row('a', 'create'), row('b', 'update_sync'), row('mai', 'review')]
 const after = [row('a', 'create'), row('b', 'update_sync'), row('mai', 'create')]
+
+test('provider and synced-only previews preserve choices outside their scope', () => {
+  const rows = [...after, row('b::*::128000', 'update_sync')]
+  const choices = resolveModelPriceImportSelection(rows, null)
+  choices.delete('mai')
+  const oneProvider = reconcileModelPriceImportSelection([rows[0]], choices)
+  expect([...resolveModelPriceImportSelection([rows[0]], oneProvider).keys()]).toEqual(['a'])
+  const synced = reconcileModelPriceImportSelection([rows[1], rows[3]], oneProvider)
+  expect([...resolveModelPriceImportSelection(rows, synced).keys()]).toEqual([
+    'a',
+    'b',
+    'b::*::128000',
+  ])
+  expect(reconcileModelPriceImportSelection(rows, null)).toBeNull()
+  expect(reconcileModelPriceImportSelection(rows, new Map())?.size).toBe(0)
+})
+
+test('a refreshed action revokes stale overwrites and unavailable selections', () => {
+  const choices = new Map([
+    ['a', 'overwrite'],
+    ['b', 'update_sync'],
+    ['c', 'create'],
+  ] as const)
+  const next = reconcileModelPriceImportSelection(
+    [row('a', 'update_sync'), row('b', 'skip'), row('c', 'overwrite', true)],
+    choices,
+  )
+  expect([...next!]).toEqual([['a', 'update_sync']])
+  expect(resolveModelPriceImportSelection([row('a', 'overwrite', true)], next).size).toBe(0)
+  expect(choices.get('a')).toBe('overwrite')
+})
 
 test('cleared rows stay unchecked on refresh and after resolving a catalog match', () => {
   expect([...resolveModelPriceImportSelection(before, null).keys()]).toEqual(['a', 'b'])

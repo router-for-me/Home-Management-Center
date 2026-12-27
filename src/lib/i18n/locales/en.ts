@@ -134,14 +134,28 @@ export const en = {
       unconfirmed: 'User submitted. Refresh to verify the multiplier.',
     },
     localCatalog: {
+      multiplier: 'Enter a positive multiplier. The previous value was restored.',
+      cacheExcluded:
+        'Sets cache rates to zero and clears duration overrides. Writes follow the protocol’s input billing rules. Review rules with pricing expressions separately.',
+      cacheLocked:
+        'This server has not confirmed support for excluding cache prices. Cache prices will be included.',
+      cacheUnsupported:
+        'Your saved preference excludes cache prices. This Home server does not support that option.',
+      cacheUnconfirmed:
+        'Home could not confirm support for excluding cache prices. Your preference is saved. Reconnect to check again.',
+      includeCacheOnce: 'Include cache prices for this import only',
+      policy: 'Check the import targets, matching rules and multipliers.',
+      format: 'Check that the JSON matches the selected catalog format.',
+      network: 'Cannot reach Home. Check your connection and retry.',
       title: 'Local JSON catalog',
       help: 'Choose a file or paste JSON. Preview sends it to the connected Home server.',
       paste: 'Paste catalog JSON',
       invalid: 'Provide a valid non-empty JSON object.',
       limit: 'The preview request must fit within 16 MiB.',
-      rejected: 'Local preview could not be verified. Check format and server support.',
+      rejected: 'The returned prices or catalog source failed verification. Import blocked.',
     },
     advancedPrice: {
+      unavailable: 'This server does not support advanced pricing rules.',
       title: 'Advanced pricing',
       configured: 'Configured',
       hint: 'Prices in USD. Blank rates inherit the parent rate or skip per-unit fees. Zero means free.',
@@ -155,6 +169,7 @@ export const en = {
       unconfirmed: 'Rule submitted, advanced fields unconfirmed. Refresh before creating again.',
     },
     chargeAudit: {
+      freeMultiplier: '×0 (free)',
       filter: 'Cost diagnostic',
       all: 'All charges',
       unpriced_model: 'No price configured',
@@ -173,7 +188,8 @@ export const en = {
       mismatch: 'Breakdown total {{value}} differs from the ledger.',
     },
     transactions: {
-      title: 'Transaction details',
+      title: 'Transaction logging',
+      expired: 'Expiry time has passed. Refresh to verify.',
       off: 'Off',
       active: 'Active on this node',
       inactive: 'On, inactive on this node',
@@ -188,11 +204,16 @@ export const en = {
     pricingPolicy: {
       unconfirmed: 'Billing settings reloaded. Changes to {{fields}} could not be confirmed.',
       title: 'Allow unpriced models',
-      allow: 'Usage without a matching enabled rule is billed at zero and marked unpriced_model.',
+      applyRestriction: 'Restrict calls',
+      saved: 'Saved the policy for unpriced models.',
+      allow:
+        'While enabled, usage without a matching price is billed at zero and marked unpriced_model. Turn off to limit user-owned keys to priced routes.',
       restrict:
         'User-owned keys skip unpriced routes, including ACP plugins. Priced routes and explicit zero prices remain available. If none qualify, Home returns model_not_found. Unassigned keys are unaffected.',
       upgrade: 'This build only stores the setting. Upgrade all Home dispatch nodes to enforce it.',
       unknown: 'Enforcement is unverified on this build. Check all Home nodes.',
+      nodeOnly:
+        'This Home node supports the restriction. Check every other scheduling node. Older versions may still allow unpriced requests.',
       confirm: 'Restrict unpriced models?',
       stale: 'Settings changed. Reopen to review.',
     },
@@ -1033,7 +1054,7 @@ export const en = {
         modelResponseOptionDescription:
           'Match price rules using the upstream response_model first, falling back to the request model ID when absent.',
         serviceTierSource: 'Billing tier source',
-        runtimeContextTitle: 'Runtime billing context',
+        runtimeContextTitle: 'Billing and model access',
         globalBadge: 'Global',
         scopedPricingSupported: 'Tier and context pricing supported',
         capabilityDetails: 'View price-rule capability details',
@@ -1041,13 +1062,13 @@ export const en = {
         currentRuntimeSource: 'Price rules currently use the {{source}}',
         runtimeContextDescription:
           'The model ID source and Tier source determine how future requests match price rules.',
-        configure: 'Configure matching',
+        configure: 'Configure price matching',
         publicModelPricing: 'Show model catalog pricing when signed out',
         publicModelPricingDescription:
           'When enabled, anonymous visitors can view model price ladders, tool pricing, and availability metrics on the public model catalog without signing in.',
         dialogTitle: 'Configure global billing matching',
         dialogDescription:
-          'Choose the sources for the billing model ID and Tier separately. Changes apply only to new charges after saving.',
+          'Choose which model ID and Tier determine the price and whether visitors can see prices.',
         defaultBadge: 'Default',
         requestOptionDescription:
           'Use the Tier sent by the client. This is stable and works with providers that do not return a response Tier.',
@@ -1245,7 +1266,7 @@ export const en = {
         cacheWritePricing: {
           noSeparateRate: 'No separate rate',
           noSeparateRateHint:
-            'A zero cache-write price disables the separate rate. OpenAI-style cache-write tokens remain billed at the input price; other protocols use their own token-bucket rules.',
+            'Zero means there is no separate write rate. Complete v2 records use the input price for standard cache writes. Duration-specific rates may apply. Older records follow the input accounting rules of their protocol.',
         },
         sources: {
           manual: 'Manual',
@@ -1358,17 +1379,21 @@ export const en = {
           legacyPreviewBadge: 'Compatibility preview',
           serverPreviewFailed: 'The server preview could not be generated.',
           refreshServerPreview: 'Refresh preview',
+          invalidApply:
+            'Home rejected the import. Check the selected rows and overwrite confirmation, then try again.',
+          applyTooLarge: 'The import request is too large. Select fewer rows and try again.',
           legacyPreviewWarning:
             'This backend does not provide server preview or transactional apply. Matching and writes use the compatibility path and cannot protect against concurrent price changes.',
           serverIssuesTitle: 'Server validation notes',
           previewInvalid: {
+            missing: 'Home could not find this preview. Refresh it before applying.',
             expired: 'This server preview has expired. Refresh it before applying.',
             stale:
               'The pricing policy changed after this preview was generated. Refresh the preview before applying.',
           },
           policyTitle: 'Price generation policy',
           policyHint:
-            'Multipliers convert official unit prices into Home absolute prices. This import writes only the service tier=* and min input tokens=0 base rule. Models with additional pricing dimensions are blocked to prevent incomplete prices.',
+            'Multipliers convert catalog rates to Home prices. Review context bands, advanced rates and expressions before importing.',
           defaultMultiplier: 'Default multiplier',
           overwriteMode: 'Existing rule handling',
           overwriteMissing: 'Create missing only',
@@ -1514,6 +1539,8 @@ export const en = {
             multiple_matches_with_candidates: 'Multiple matches: {{matches}}',
             missing_cost: 'models.dev entry has no cost fields',
             invalid_price_values: 'models.dev contains a negative or otherwise invalid price',
+            cache_exclusion_with_expression:
+              'Expressions may bill cached tokens separately. Include cache prices and refresh the preview.',
             unsupported_price_dimensions:
               'models.dev includes pricing dimensions this import path cannot represent completely',
             invalid_preview_status: 'The server returned an unsupported preview status',
@@ -1613,6 +1640,8 @@ export const en = {
             retry: 'Safely retry original request',
             discard: 'Discard recovery record',
             unknownError: 'The frontend cannot confirm whether the backend completed this apply.',
+            pollFailed:
+              'Home accepted the request, but the result is unavailable. Retry the original request safely.',
             storageFailed:
               'The browser could not save a recovery record, so the apply was not sent. Check session storage permissions.',
             discardTitle: 'Discard the unconfirmed apply record?',
@@ -6393,6 +6422,7 @@ export const en = {
       summary: {
         version: 'Version',
         latestVersion: 'Latest: {{version}}',
+        panelVersion: 'Panel {{version}}',
         endpoint: 'Endpoint',
         masterHome: 'Master: {{home}}',
         homes: 'Home',

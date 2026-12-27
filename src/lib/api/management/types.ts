@@ -35,7 +35,15 @@ export type CapabilityKey =
   | 'credentialCooldownReset'
   | 'antigravityTosPauseStatus'
 
-export type CapabilityMap = Record<CapabilityKey, boolean>
+// A missing declaration on older Home builds is distinct from an explicit denial.
+export type CapabilityMap = Record<CapabilityKey, boolean> & {
+  billingUnpricedDispatch?: boolean
+  billingCostDiagnostics?: boolean
+  billingAdvancedPrices?: boolean
+  billingCatalogJson?: boolean
+  billingImportCachePrices?: boolean
+  transactionDetails?: boolean
+}
 
 export type RuntimeMode = 'cpa' | 'home-standalone' | 'home-cluster' | 'unknown'
 

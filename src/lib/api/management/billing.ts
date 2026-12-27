@@ -27,8 +27,9 @@ import type {
   ModelPriceSource,
 } from './billing-types'
 import { createManagementClient, toManagementApiError } from './client'
+import { operationErrorKey } from './operation'
 import { normalizeCostBreakdown } from './request-events'
-import type { ManagementServerInfo, ManagementSessionInput } from './types'
+import type { ManagementServerInfo, ManagementSessionInput, RuntimeMode } from './types'
 
 type UnknownRecord = Record<string, unknown>
 
@@ -213,6 +214,7 @@ export function normalizePriceSnapshot(value: unknown): ModelPriceSnapshot {
   ].find((value) => typeof value === 'boolean')
   const tokenBucketsRecord = toRecord(record.token_buckets ?? record.tokenBuckets)
   return {
+    recorded: Object.keys(record).length > 0,
     schemaVersion: readNumber(record, ['schema_version', 'schemaVersion']),
     provider: readString(record, ['provider']) ?? '',
     model: readString(record, ['model', 'model_id', 'modelId']) ?? '',
@@ -224,15 +226,20 @@ export function normalizePriceSnapshot(value: unknown): ModelPriceSnapshot {
         'serviceTier',
       ]) ?? '',
     minInputTokens: readNumber(record, ['min_input_tokens', 'minInputTokens']),
-    inputPricePerMillion:
-      readNumber(record, ['input_price_per_million', 'inputPricePerMillion']) ?? 0,
-    outputPricePerMillion:
-      readNumber(record, ['output_price_per_million', 'outputPricePerMillion']) ?? 0,
-    cacheReadPricePerMillion:
-      readNumber(record, ['cache_read_price_per_million', 'cacheReadPricePerMillion']) ?? 0,
-    cacheWritePricePerMillion:
-      readNumber(record, ['cache_write_price_per_million', 'cacheWritePricePerMillion']) ?? 0,
-    requestPrice: readNumber(record, ['request_price', 'requestPrice']) ?? 0,
+    inputPricePerMillion: readNumber(record, ['input_price_per_million', 'inputPricePerMillion']),
+    outputPricePerMillion: readNumber(record, [
+      'output_price_per_million',
+      'outputPricePerMillion',
+    ]),
+    cacheReadPricePerMillion: readNumber(record, [
+      'cache_read_price_per_million',
+      'cacheReadPricePerMillion',
+    ]),
+    cacheWritePricePerMillion: readNumber(record, [
+      'cache_write_price_per_million',
+      'cacheWritePricePerMillion',
+    ]),
+    requestPrice: readNumber(record, ['request_price', 'requestPrice']),
     modelSource: modelSource === 'request' || modelSource === 'response' ? modelSource : null,
     priceModelSource,
     requestedServiceTier: readString(record, ['requested_service_tier', 'requestedServiceTier']),
@@ -240,36 +247,31 @@ export function normalizePriceSnapshot(value: unknown): ModelPriceSnapshot {
     serviceTierSource: source === 'request' || source === 'response' ? source : null,
     effectiveServiceTier: readString(record, ['effective_service_tier', 'effectiveServiceTier']),
     responseServiceTierFallback: responseTierFallback ?? null,
-    inputTokensForBand:
-      readNumber(record, [
-        'context_input_tokens',
-        'contextInputTokens',
-        'input_tokens_for_band',
-        'inputTokensForBand',
-      ]) ?? 0,
+    inputTokensForBand: readNumber(record, [
+      'context_input_tokens',
+      'contextInputTokens',
+      'input_tokens_for_band',
+      'inputTokensForBand',
+    ]),
     uncachedInputTokens:
       readNumber(record, ['uncached_input_tokens', 'uncachedInputTokens']) ??
-      readNumber(tokenBucketsRecord, ['uncached_input', 'uncachedInput']) ??
-      0,
+      readNumber(tokenBucketsRecord, ['uncached_input', 'uncachedInput']),
     cacheReadTokens:
       readNumber(record, ['cache_read_tokens', 'cacheReadTokens']) ??
-      readNumber(tokenBucketsRecord, ['cache_read', 'cacheRead']) ??
-      0,
+      readNumber(tokenBucketsRecord, ['cache_read', 'cacheRead']),
     cacheWriteTokens:
       readNumber(record, ['cache_write_tokens', 'cacheWriteTokens']) ??
-      readNumber(tokenBucketsRecord, ['cache_write', 'cacheWrite']) ??
-      0,
+      readNumber(tokenBucketsRecord, ['cache_write', 'cacheWrite']),
     outputTokens:
       readNumber(record, ['output_tokens', 'outputTokens']) ??
-      readNumber(tokenBucketsRecord, ['output']) ??
-      0,
+      readNumber(tokenBucketsRecord, ['output']),
     tokenBuckets:
       Object.keys(tokenBucketsRecord).length > 0
         ? {
-            uncachedInput: readNumber(tokenBucketsRecord, ['uncached_input', 'uncachedInput']) ?? 0,
-            cacheRead: readNumber(tokenBucketsRecord, ['cache_read', 'cacheRead']) ?? 0,
-            cacheWrite: readNumber(tokenBucketsRecord, ['cache_write', 'cacheWrite']) ?? 0,
-            output: readNumber(tokenBucketsRecord, ['output']) ?? 0,
+            uncachedInput: readNumber(tokenBucketsRecord, ['uncached_input', 'uncachedInput']),
+            cacheRead: readNumber(tokenBucketsRecord, ['cache_read', 'cacheRead']),
+            cacheWrite: readNumber(tokenBucketsRecord, ['cache_write', 'cacheWrite']),
+            output: readNumber(tokenBucketsRecord, ['output']),
           }
         : null,
     cacheWriteSource: readString(record, ['cache_write_source', 'cacheWriteSource']),
@@ -281,15 +283,29 @@ export function normalizeChargeRecord(value: unknown, index = 0): ChargeRecord {
   const record = toRecord(value)
   const hasDiagnostic = typeof record.cost_diagnostic === 'string'
   const snapshot = toRecord(record.price_snapshot ?? record.priceSnapshot)
+  const amount = readNumber(record, ['amount', 'charge_amount', 'chargeAmount'])
+  const matchedPriceRule = readString(record, [
+    'matched_price_rule',
+    'matchedPriceRule',
+    'price_rule',
+    'priceRule',
+    'rule',
+  ])
+  const declared = hasDiagnostic
+    ? String(record.cost_diagnostic)
+    : readString(snapshot, ['cost_diagnostic'])
+  const inferUnpriced =
+    !declared &&
+    matchedPriceRule?.trim().toLowerCase() === 'default:zero' &&
+    (amount === 0 || (!hasDiagnostic && amount === null))
   const requestId =
     readString(record, ['request_id', 'requestId']) ??
     readString(record, ['id']) ??
     `charge-${index + 1}`
 
   return {
-    costDiagnostic: hasDiagnostic
-      ? String(record.cost_diagnostic)
-      : readString(snapshot, ['cost_diagnostic']),
+    costDiagnostic: inferUnpriced ? 'unpriced_model' : declared,
+    diagnosticInferred: inferUnpriced || record.cost_diagnostic_inferred === true,
     hasDiagnostic,
     authIndex: readString(record, ['auth_index']),
     baseAmount: readNumber(record, ['base_amount']),
@@ -310,21 +326,15 @@ export function normalizeChargeRecord(value: unknown, index = 0): ChargeRecord {
     actualModel: readString(record, ['actual_model', 'actualModel', 'response_model']),
     requestId,
     endpoint: readString(record, ['endpoint']),
-    inputTokens: readNumber(record, ['input_tokens', 'inputTokens']) ?? 0,
-    outputTokens: readNumber(record, ['output_tokens', 'outputTokens']) ?? 0,
-    cacheTokens: readNumber(record, ['cache_tokens', 'cacheTokens']) ?? 0,
+    inputTokens: readNumber(record, ['input_tokens', 'inputTokens']),
+    outputTokens: readNumber(record, ['output_tokens', 'outputTokens']),
+    cacheTokens: readNumber(record, ['cache_tokens', 'cacheTokens']),
     cacheReadTokens: readNumber(record, ['cache_read_tokens', 'cacheReadTokens']),
     cacheWriteTokens: readNumber(record, ['cache_write_tokens', 'cacheWriteTokens']),
-    amount: readNumber(record, ['amount', 'charge_amount', 'chargeAmount']),
+    amount,
     balanceBefore: readNumber(record, ['balance_before', 'balanceBefore']),
     balanceAfter: readNumber(record, ['balance_after', 'balanceAfter']),
-    matchedPriceRule: readString(record, [
-      'matched_price_rule',
-      'matchedPriceRule',
-      'price_rule',
-      'priceRule',
-      'rule',
-    ]),
+    matchedPriceRule,
     priceSnapshot: normalizePriceSnapshot(record.price_snapshot ?? record.priceSnapshot),
     requestSummary: readString(record, ['request_summary', 'requestSummary', 'summary']),
     raw: value,
@@ -526,11 +536,25 @@ export function normalizeModelPriceListResponse(value: unknown) {
 }
 
 // v1.3.3 persisted the flag but did not run the candidate price check.
-export function unpricedDispatchSupport({ homeCommit, homeVersion }: ManagementServerInfo) {
-  if (homeCommit?.startsWith('63e583b')) return 'verified'
+export function unpricedDispatchSupport(
+  { homeCommit, homeVersion }: ManagementServerInfo,
+  declared?: boolean,
+  runtimeMode?: RuntimeMode,
+) {
+  if (declared === false) return 'unsupported'
+  if (declared || homeCommit?.startsWith('63e583b'))
+    return runtimeMode === 'home-cluster' ? 'nodeOnly' : 'verified'
   if (homeCommit?.startsWith('17e3d83') || /^v?1\.3\.3$/.test(homeVersion ?? ''))
     return 'storageOnly'
   return 'unknown'
+}
+
+export function billingSettingsErrorKey(error: unknown, writing = false) {
+  // This singleton route has no record ID that could account for a 404.
+  if (toManagementApiError(error).status === 404) return 'operationState.unsupported'
+  if (error instanceof Error && error.message === 'billing_settings_contract_invalid')
+    return 'operationState.invalid'
+  return operationErrorKey(error, writing)
 }
 
 export async function fetchBillingSettings(
@@ -597,15 +621,16 @@ export async function updateBillingSettings(
       ? { public_model_pricing: input.publicModelPricing }
       : {}),
   })
-  const record = toRecord(response.data)
-  const saved = normalizeBillingSettingsResponse(record, response.data)
   const fields = Object.keys(input) as (keyof BillingSettingsUpdate)[]
   const mismatches = (value: BillingSettings) =>
     fields.filter((key) => {
       const expected = key === 'reportTimezone' ? input.reportTimezone?.trim() : input[key]
       return expected !== undefined && value[key] !== expected
     })
-  if (!mismatches(saved).length) return saved
+  if (input.allowUnpricedModels === undefined) {
+    const saved = normalizeBillingSettingsResponse(toRecord(response.data), response.data)
+    if (!mismatches(saved).length) return saved
+  }
   const current = await fetchBillingSettings(session)
   const unconfirmed = mismatches(current)
   if (unconfirmed.length) throw new BillingSettingsUnconfirmed(current, unconfirmed)

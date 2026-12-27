@@ -141,7 +141,10 @@ export function ModelDiagnostics({ resource }: { resource?: CredentialResource }
                   {t('modelStates.detail', {
                     upstream: m.upstream ?? '—',
                     key: m.key ?? '—',
-                    status: [m.history, m.errorCode].filter(Boolean).join(' · ') || '—',
+                    status:
+                      [m.history, m.httpStatus != null ? 'HTTP ' + m.httpStatus : null, m.errorCode]
+                        .filter(Boolean)
+                        .join(' · ') || '—',
                   })}
                 </p>
               </div>

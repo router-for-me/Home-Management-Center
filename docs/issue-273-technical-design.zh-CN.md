@@ -2,6 +2,8 @@
 
 [需求 #273](https://github.com/router-for-me/Home-Management-Center/issues/273) · [会话分析 #68](https://github.com/router-for-me/Home-Management-Center/issues/68) · 2026-12-21 · 技术设计
 
+> **当前入口** 在「财务与报表 → 模型价格 → 全局计费与调用策略」直接切换「允许调用未定价模型」。在「运行日志 → 逐笔事务日志」查看当前节点状态和剩余时间。第 1–10 节保留初始设计，第 11–12 节记录实际实施与版本边界。
+
 ## 1. 决策摘要
 
 **先交付两个可单独合入的改动。** 管理员在「模型价格 → 配置全局计费匹配」限制未定价路由，在「运行日志」临时开启集群逐笔事务日志。两个功能分别判断支持情况，均不依赖新增页面。#273 其余 12 项按模块交付，会话分析在 #68 拆为筛选和时间线两步。
@@ -358,7 +360,7 @@ flowchart LR
 
 ## 11. HMC 实施与复验
 
-第 10 节保留实施前的对照结果。HMC 已接入 01–14 和 15a、15b，本轮未变更 CPA、Home 或 CPAMC。
+第 10 节保留实施前的对照结果。HMC 已接入 01–14 和 15a、15b，首次接入仅改动 HMC。
 
 - **计费和日志**可从[计费工作台](../src/features/billing/billing-workbench-page.tsx)和[运行日志](../src/features/logs/transaction-control.tsx)进入。计费工作台提供全局匹配、[高级价格](../src/features/billing/advanced-prices.tsx)、[目录预览](../src/features/billing/model-price-import-sheet.tsx)和[扣款明细](../src/features/billing/charge-breakdown.tsx)。运行日志分别显示集群设置与当前节点生效情况。
 - **凭证与访问管理**涉及四个入口。[凭证工作台](../src/features/credentials/use-credential-workbench.ts)接入刷新和取消授权，[模型诊断](../src/features/credentials/model-diagnostics.tsx)与[插件额度](../src/features/credentials/plugin-quota-panel.tsx)按需读取。[用户工作台](../src/features/users/users-workbench-page.tsx)支持倍率和原地编辑绑定，[提供商配置](../src/features/providers/providers-panel.tsx)支持模型工作模式，[用户端](../src/features/access/user-workspace-page.tsx)支持解绑邮箱。
@@ -367,3 +369,11 @@ flowchart LR
 - **会话隔离**使实时请求记录只在原查询条件下生效。切换连接或会话后，列表回到首页并关闭原详情。OAuth 按提供商和当次授权独立轮询，单项完成保留其他授权。
 - **回归验证**覆盖[新增能力](../tests/management-extra-capabilities.test.ts)、[并发与恢复](../tests/management-operation-races.test.tsx)、[Provider 回读](../tests/providers-interactions.test.ts)、[会话筛选交互](../tests/session-filter-toolbar.test.tsx)和现有套件，共 93 个文件、1,057 项通过。类型、Lint、格式和生产构建通过。Knip 在基线报告 13 项未使用导出，本轮剩余 12 项，均来自基线。
 - **浏览器验证**使用本地生产构建和隔离模拟服务，覆盖会话直达、筛选、时间线联查、旧版回退、能力读取重试、逐笔日志开关和未定价策略保存。复测了 375px 与桌面布局。修复后另用 Chrome 验证了额度页签切换与 500 后复查、跨会话延迟响应、Provider 回读失败后的只读刷新、计费部分写入后的重试及并行 OAuth。上线前仍需按第 9 节在目标 Home 环境复验真实调度、扣费、集群传播、上游授权和插件操作。
+
+## 12. HMC 与 Home 联合修订
+
+- **调度与计费**沿用 Home 的逐候选价格检查，CPA 和节点通信协议保持不变。策略开关独立保存，限制调用前确认影响范围，保存后重新读取设置。旧版仅能存储策略时只读，未知版本提示核对执行能力。启用限制前须逐一确认所有 Home 调度节点的支持情况。显式零价规则仍然有效。
+- **诊断与价格**在筛选和分页前识别历史未定价记录，并区分推断值、未记录和真实零值。历史账本保持不变。缓存写入零价显示「无独立费率」，完整的 v2 记录中普通缓存写入按输入价计费。凭证诊断同时显示历史 HTTP 状态和错误码。
+- **目录导入**仅重新校验本次预览范围内的选择。修改本地目录或倍率后，须刷新预览才能导出或应用。排除缓存价格须由 Home 明确声明支持，涉及表达式的行只供复核。若无法满足已保存的排除偏好，须先确认仅本次包含缓存价格。首次提交明确被拒时显示原因，已受理但无法查询结果或提交结果未知时保留原幂等键供安全重试。
+- **版本核对**从「系统信息」查看 HMC 提交号，末尾的 `+` 表示本地构建包含未提交改动。正式发布应先合入 HMC，再发布支持相应能力的 Home。二进制和 Docker 镜像共用同一份面板产物。发布校验仅汇总 `release-archive-*` 归档。发布说明、镜像标签与面板清单可相互核对。
+- **验证边界**使用隔离 SQLite 测试库和 Home 管理处理器验证策略双向写入、逐笔日志到期与提前关闭、内联目录确认导入。目录源、模型及旧扣款为测试数据。真实跨节点传播和外部服务仍按第 9 节验证。

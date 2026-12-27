@@ -16,7 +16,9 @@ export function ChargeBreakdown({ record }: { record: ChargeRecord }) {
       t('requestEventsPage.detail.costBreakdown.billingMultiplier'),
       record.billingMultiplier == null
         ? t('emptyValue.notRecorded')
-        : '×' + record.billingMultiplier,
+        : record.billingMultiplier === 0
+          ? t('chargeAudit.freeMultiplier')
+          : '×' + record.billingMultiplier,
     ],
     [t('requestEventsPage.detail.costBreakdown.total'), fmt(record.amount)],
     [t('chargeAudit.read'), fmt(record.billedCacheReadTokens)],
@@ -64,7 +66,7 @@ export function ChargeBreakdown({ record }: { record: ChargeRecord }) {
           </div>
         ))}
       </dl>
-      {bd?.total != null && bd.total !== record.amount ? (
+      {bd?.total != null && record.amount != null && bd.total !== record.amount ? (
         <p className="text-warning-foreground">
           {t('chargeAudit.mismatch', { value: fmt(bd.total) })}
         </p>

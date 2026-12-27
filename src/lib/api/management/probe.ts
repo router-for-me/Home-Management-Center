@@ -723,6 +723,19 @@ export async function probeManagementRuntime(
     usageRealtime: declaredUsageRealtime ?? false,
     usageTokenBreakdownV2: declaredUsageTokenBreakdownV2,
     usageSessionTree: sessionTreeDeclaration === 'enabled',
+    billingUnpricedDispatch:
+      readDeclaredCapabilityValue(capabilitiesPayload, ['billing_unpriced_dispatch']) ?? undefined,
+    billingCostDiagnostics:
+      readDeclaredCapabilityValue(capabilitiesPayload, ['billing_cost_diagnostics']) ?? undefined,
+    billingAdvancedPrices:
+      readDeclaredCapabilityValue(capabilitiesPayload, ['billing_advanced_prices']) ?? undefined,
+    billingCatalogJson:
+      readDeclaredCapabilityValue(capabilitiesPayload, ['billing_catalog_json']) ?? undefined,
+    billingImportCachePrices:
+      readDeclaredCapabilityValue(capabilitiesPayload, ['billing_import_cache_prices']) ??
+      undefined,
+    transactionDetails:
+      readDeclaredCapabilityValue(capabilitiesPayload, ['transaction_details']) ?? undefined,
     requestEvents: declaredRequestEvents ?? probedCapabilities.requestEvents,
     requestEventDetails:
       declaredRequestEventDetails ?? declaredRequestEvents ?? probedCapabilities.requestEvents,
