@@ -39,7 +39,8 @@ export function parseModelStates(value: unknown, id?: string) {
             upstream: optionalText(m.upstream_model),
             key: optionalText(m.state_key),
             history: optionalText(m.status),
-            errorCode: optionalNumber(error?.status_code) ?? optionalText(error?.code),
+            httpStatus: optionalNumber(error?.http_status) ?? optionalNumber(error?.status_code),
+            errorCode: optionalText(error?.code),
             remaining: optionalText(m.remaining_cooldown),
             retryAt: optionalText(m.next_retry_after),
           }

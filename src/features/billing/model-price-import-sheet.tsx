@@ -59,9 +59,10 @@ import type { BillingModelPriceCandidate } from '@/features/billing/use-billing-
 import { dimensionKeys } from '@/lib/api/management/advanced-prices'
 import {
   catalogRequestLimit,
+  importErrorKey,
+  modelPriceImportApplyFailure,
   parseLocalCatalog,
 } from '@/lib/api/management/billing-model-price-import'
-import { ModelPriceImportError } from '@/lib/api/management/billing-model-price-import'
 import type {
   BillingServiceTierSource,
   ModelPrice,
@@ -77,6 +78,7 @@ import {
 import { createCompatibilityModelPriceImportPreview } from '@/lib/billing/model-price-import-preview'
 import {
   type ModelPriceImportSelection,
+  reconcileModelPriceImportSelection,
   resolveModelPriceImportSelection,
   selectModelPriceImportTargetDefaults,
 } from '@/lib/billing/model-price-import-selection'
@@ -113,6 +115,8 @@ type Props = {
   tierSource: BillingServiceTierSource | null
   entryIntent: 'import' | 'refresh-synced'
   serverEnabled: boolean
+  supportsInline: boolean
+  supportsCachePolicy: boolean | undefined
   preferenceScope: string
   initialOverwriteMode?: ModelPriceImportOverwriteMode
   initialTargetFilter?: ModelPriceImportTargetFilter
@@ -237,8 +241,58 @@ function escapeCsv(value: string | number | boolean | null | undefined) {
   return `"${safe.replaceAll('"', '""')}"`
 }
 
-function normalizeMultiplier(value: number) {
-  return Number.isFinite(value) && value > 0 ? value : 1
+function MultiplierInput({
+  value,
+  disabled,
+  label,
+  onCommit,
+  onDirty,
+}: {
+  value: number
+  disabled: boolean
+  label?: string
+  onCommit: (value: number) => void
+  onDirty: (dirty: boolean) => void
+}) {
+  const { t } = useTranslation()
+  const [draft, setDraft] = useState<string | null>(null)
+  const text = draft ?? String(value)
+  const parsed = Number(text.replace(',', '.'))
+  const valid = /^(?:\d+(?:[.,]\d*)?|[.,]\d+)$/.test(text) && Number.isFinite(parsed) && parsed > 0
+  return (
+    <Input
+      size="md"
+      inputMode="decimal"
+      aria-label={label}
+      className={label ? 'w-24 font-mono' : undefined}
+      value={text}
+      disabled={disabled}
+      aria-invalid={draft !== null && !valid}
+      onChange={(e) => {
+        setDraft(e.target.value)
+        onDirty(true)
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault()
+          e.currentTarget.blur()
+        }
+        if (e.key === 'Escape' && draft !== null) {
+          e.preventDefault()
+          e.stopPropagation()
+          setDraft(null)
+          onDirty(false)
+        }
+      }}
+      onBlur={() => {
+        if (draft === null) return
+        setDraft(null)
+        onDirty(false)
+        if (!valid) toast.error(t('localCatalog.multiplier'))
+        else if (parsed !== value) onCommit(parsed)
+      }}
+    />
+  )
 }
 
 function downloadCsv(
@@ -346,12 +400,6 @@ function RuleMetadata({
   )
 }
 
-function isDefinitiveServerFailure(error: unknown) {
-  if (!(error instanceof ModelPriceImportError)) return false
-  if (error.code === 'invalid') return error.status === 422
-  return ['conflict', 'expired', 'stale', 'unsupported'].includes(error.code)
-}
-
 export function ModelPriceImportSheet({
   candidates,
   candidatesLoading,
@@ -363,6 +411,8 @@ export function ModelPriceImportSheet({
   tierSource,
   entryIntent,
   serverEnabled,
+  supportsInline,
+  supportsCachePolicy,
   preferenceScope,
   initialOverwriteMode,
   initialTargetFilter,
@@ -383,7 +433,19 @@ export function ModelPriceImportSheet({
   const [source, setSource] = useState<ModelPriceImportCatalogSource>(
     storedPreferences.source ?? 'auto',
   )
-  const [policy, setPolicy] = useState<ModelPriceImportPolicy>(storedPreferences.policy)
+  const [draftPolicy, setPolicy] = useState<ModelPriceImportPolicy>(storedPreferences.policy)
+  const cacheLocked = serverEnabled && !supportsCachePolicy
+  const [includeCacheOnce, setIncludeCacheOnce] = useState(false)
+  const cacheConflict = cacheLocked && !draftPolicy.includeCachePrices
+  const cachePolicyBlocked = cacheConflict && !includeCacheOnce
+  const policy = useMemo(
+    () =>
+      cacheConflict && includeCacheOnce
+        ? { ...draftPolicy, includeCachePrices: true }
+        : draftPolicy,
+    [cacheConflict, includeCacheOnce, draftPolicy],
+  )
+  const [editingMultiplier, setEditingMultiplier] = useState(false)
   const [overwriteMode, setOverwriteMode] = useState<ModelPriceImportOverwriteMode>(
     initialOverwriteMode ?? storedPreferences.overwriteMode,
   )
@@ -446,6 +508,7 @@ export function ModelPriceImportSheet({
     setOverwriteAcknowledged(false)
   }
   const applyResultRef = useRef<HTMLElement | null>(null)
+  const recoveryRef = useRef<HTMLElement | null>(null)
 
   const supportsRuleScopes = (schemaVersion ?? 0) >= 2
   const candidatesBusy = candidatesLoading || candidatesFetching
@@ -496,11 +559,19 @@ export function ModelPriceImportSheet({
   useEffect(() => {
     writeModelPriceImportPreferences(preferenceScope, {
       source,
-      policy,
+      policy: draftPolicy,
       overwriteMode: entryIntent === 'import' ? overwriteMode : storedPreferences.overwriteMode,
       targetFilter: entryIntent === 'import' ? targetFilter : storedPreferences.targetFilter,
     })
-  }, [entryIntent, overwriteMode, policy, preferenceScope, source, storedPreferences, targetFilter])
+  }, [
+    draftPolicy,
+    entryIntent,
+    overwriteMode,
+    preferenceScope,
+    source,
+    storedPreferences,
+    targetFilter,
+  ])
 
   useEffect(() => {
     onApplyingChange(applying)
@@ -511,6 +582,10 @@ export function ModelPriceImportSheet({
     if (!applyResult) return
     applyResultRef.current?.scrollIntoView({ block: 'nearest' })
   }, [applyResult])
+
+  useEffect(() => {
+    if (pendingApply && !applying) recoveryRef.current?.scrollIntoView({ block: 'nearest' })
+  }, [applying, pendingApply])
 
   useEffect(() => {
     if (!applying) return
@@ -569,13 +644,12 @@ export function ModelPriceImportSheet({
     [previewInput, local, revision],
   )
   useEffect(() => {
-    if (!local) return
+    if (!local && !cachePolicyBlocked) return
+    // Keep the rows editable while the signature blocks applying a stale preview.
     previewRequestId.current++
     setPreviewLoading(false)
-    setSelection(null)
-    setServerPreview(null)
     setOverwriteAcknowledged(false)
-  }, [previewSignature, local])
+  }, [previewSignature, local, cachePolicyBlocked])
 
   const acceptTargetDefaults = useCallback(
     (next: ModelPriceImportPreview, requested: ModelPriceImportTarget[]) => {
@@ -629,7 +703,14 @@ export function ModelPriceImportSheet({
   }, [acceptTargetDefaults, compatibilityPreview, targets])
 
   const requestServerPreview = useCallback(async () => {
-    if (!serverEnabled || previewInput.targets.length === 0 || pendingApply) return
+    if (
+      !serverEnabled ||
+      cachePolicyBlocked ||
+      (local && !supportsInline) ||
+      previewInput.targets.length === 0 ||
+      pendingApply
+    )
+      return
     const requestId = ++previewRequestId.current
     setPreviewLoading(true)
     setServerPreviewError(null)
@@ -642,6 +723,7 @@ export function ModelPriceImportSheet({
       }
       const next = await onPreview(catalogJson ? { ...previewInput, catalogJson } : previewInput)
       if (requestId !== previewRequestId.current) return
+      setSelection((current) => reconcileModelPriceImportSelection(next.rows, current))
       acceptTargetDefaults(next, previewInput.targets)
       setServerPreview({ data: next, signature: previewSignature, targetSignature })
       setApplyResult(null)
@@ -649,24 +731,16 @@ export function ModelPriceImportSheet({
       if (requestId !== previewRequestId.current) return
       setServerPreviewError({
         signature: previewSignature,
-        message:
-          previewFailure instanceof Error && previewFailure.message === 'catalog_size'
-            ? t('localCatalog.limit')
-            : local
-              ? t('localCatalog.rejected')
-              : previewFailure instanceof ModelPriceImportError &&
-                  previewFailure.code === 'catalog_unavailable'
-                ? t('billingPage.prices.import.catalogFailed')
-                : previewFailure instanceof Error
-                  ? previewFailure.message
-                  : t('billingPage.prices.import.serverPreviewFailed'),
+        message: t(importErrorKey(previewFailure, local)),
       })
     } finally {
       if (requestId === previewRequestId.current) setPreviewLoading(false)
     }
   }, [
     acceptTargetDefaults,
+    cachePolicyBlocked,
     local,
+    supportsInline,
     catalogText,
     serverEnabled,
     onPreview,
@@ -678,7 +752,7 @@ export function ModelPriceImportSheet({
   ])
 
   useEffect(() => {
-    if (targets.length === 0) {
+    if (targets.length === 0 || cachePolicyBlocked) {
       initialPreviewSignatureRef.current = null
       return
     }
@@ -695,6 +769,7 @@ export function ModelPriceImportSheet({
     initialPreviewSignatureRef.current = previewSignature
     void requestServerPreview()
   }, [
+    cachePolicyBlocked,
     candidatesBusy,
     candidatesError,
     serverEnabled,
@@ -706,7 +781,7 @@ export function ModelPriceImportSheet({
   ])
 
   const currentServerPreview =
-    serverPreview?.targetSignature === targetSignature ? serverPreview : null
+    !cachePolicyBlocked && serverPreview?.targetSignature === targetSignature ? serverPreview : null
   const preview = serverEnabled ? (currentServerPreview?.data ?? null) : compatibilityPreview
   const previewStale =
     serverEnabled &&
@@ -714,16 +789,15 @@ export function ModelPriceImportSheet({
     currentServerPreview.signature !== previewSignature
   const previewError =
     serverPreviewError?.signature === previewSignature ? serverPreviewError.message : null
-  const previewExpired = Boolean(
-    preview?.expiresAt && new Date(preview.expiresAt).getTime() <= clock,
-  )
+  const expiresAt = preview?.expiresAt ? Date.parse(preview.expiresAt) : null
+  const previewExpired = expiresAt !== null && expiresAt <= clock
 
   useEffect(() => {
-    if (!preview?.expiresAt) return
-    const delay = Math.max(0, new Date(preview.expiresAt).getTime() - Date.now())
+    if (expiresAt === null) return
+    const delay = Math.max(0, expiresAt - Date.now())
     const timeout = window.setTimeout(() => setClock(Date.now()), delay + 50)
     return () => window.clearTimeout(timeout)
-  }, [preview?.expiresAt])
+  }, [expiresAt])
 
   const rows = useMemo(() => preview?.rows ?? [], [preview])
   const selectedByKey = useMemo(
@@ -769,13 +843,18 @@ export function ModelPriceImportSheet({
 
   const busy = mutating || applying || previewLoading || catalogLoading || candidatesBusy
   const previewReady =
-    preview && !previewLoading && !catalogLoading && !previewError && !catalogError && !previewStale
-  const applyBlocked =
-    previewStale ||
-    previewExpired ||
-    Boolean(previewError) ||
-    Boolean(catalogError) ||
-    Boolean(pendingApply)
+    preview &&
+    !previewExpired &&
+    !(local && !supportsInline) &&
+    !editingMultiplier &&
+    !previewLoading &&
+    !catalogLoading &&
+    !previewError &&
+    !catalogError &&
+    !previewStale
+  const applyBlocked = !previewReady || Boolean(pendingApply)
+  // Background tabs may delay the expiry timer until after the next click.
+  const expiredOnClick = () => expiresAt !== null && expiresAt <= Date.now()
 
   const setTargetChecked = (id: string, checked: boolean) => {
     if (checked) pendingTargetDefaults.current.add(id)
@@ -805,7 +884,7 @@ export function ModelPriceImportSheet({
       ...current,
       rowMultipliers: {
         ...current.rowMultipliers,
-        [row.key]: normalizeMultiplier(multiplier),
+        [row.key]: multiplier,
       },
     }))
   }
@@ -853,7 +932,7 @@ export function ModelPriceImportSheet({
   }
 
   const exportPreview = () => {
-    if (!preview) return
+    if (!previewReady || expiredOnClick()) return
     downloadCsv(`model-price-import-preview-${preview.id.replaceAll(':', '-')}.csv`, [
       [
         'preview_id',
@@ -927,7 +1006,7 @@ export function ModelPriceImportSheet({
     }
   }
 
-  const submitServerApply = async (input: ModelPriceImportApplyInput) => {
+  const submitServerApply = async (input: ModelPriceImportApplyInput, recovering = false) => {
     setApplying(true)
     setProgress({ completed: 0, total: input.selectedKeys.length, currentModel: null })
     setPendingApplyError(null)
@@ -943,18 +1022,14 @@ export function ModelPriceImportSheet({
       })
       finishApply(result)
     } catch (applyError) {
-      if (isDefinitiveServerFailure(applyError)) {
+      const failure = modelPriceImportApplyFailure(applyError, recovering)
+      if (failure.action === 'recover') {
+        setPendingApplyError(t(failure.messageKey))
+      } else {
         writePendingApply(preferenceScope, null)
         setPendingApply(null)
-        setError(
-          applyError instanceof Error ? applyError.message : t('billingPage.toast.actionFailed'),
-        )
-      } else {
-        setPendingApplyError(
-          applyError instanceof Error
-            ? applyError.message
-            : t('billingPage.prices.import.recovery.unknownError'),
-        )
+        setError(t(failure.messageKey))
+        if (failure.action === 'refresh') setServerPreview(null)
       }
     } finally {
       setApplying(false)
@@ -967,7 +1042,7 @@ export function ModelPriceImportSheet({
       setError(t('billingPage.prices.import.validation.selectRows'))
       return
     }
-    if (applyBlocked) {
+    if (applyBlocked || expiredOnClick()) {
       setError(t('billingPage.prices.import.validation.refreshPreview'))
       return
     }
@@ -1061,7 +1136,7 @@ export function ModelPriceImportSheet({
   }
 
   const retryPendingApply = () => {
-    if (pendingApply && !applying) void submitServerApply(pendingApply.input)
+    if (pendingApply && !applying) void submitServerApply(pendingApply.input, true)
   }
 
   const retryFailedRows = () => {
@@ -1077,6 +1152,7 @@ export function ModelPriceImportSheet({
 
   const resetPreferences = () => {
     setSource('auto')
+    setIncludeCacheOnce(false)
     setPolicy(defaultPreferences.policy)
     setOverwriteMode(effectiveDefaultOverwriteMode)
     setTargetFilter(effectiveDefaultTargetFilter)
@@ -1089,6 +1165,7 @@ export function ModelPriceImportSheet({
       <DrawerScaffoldBody className="grid gap-5 p-4 sm:p-5">
         {pendingApply && !applying ? (
           <section
+            ref={recoveryRef}
             role="status"
             aria-live="polite"
             className="border-warning/40 bg-warning/10 grid gap-3 rounded-md border px-3 py-3"
@@ -1153,6 +1230,26 @@ export function ModelPriceImportSheet({
         {!serverEnabled ? (
           <div className="border-warning/30 bg-warning/10 text-warning rounded-md border px-3 py-2 text-xs leading-5">
             {t('billingPage.prices.import.legacyPreviewWarning')}
+          </div>
+        ) : null}
+
+        {cacheConflict && !pendingApply && !applyResult ? (
+          <div className="border-warning/30 bg-warning/10 grid gap-2 rounded-md border px-3 py-2 text-xs leading-5">
+            <p role="status">
+              {t(
+                supportsCachePolicy === false
+                  ? 'localCatalog.cacheUnsupported'
+                  : 'localCatalog.cacheUnconfirmed',
+              )}
+            </p>
+            <label className="flex items-center gap-2">
+              <Checkbox
+                checked={includeCacheOnce}
+                disabled={busy}
+                onCheckedChange={(checked) => setIncludeCacheOnce(checked === true)}
+              />
+              {t('localCatalog.includeCacheOnce')}
+            </label>
           </div>
         ) : null}
 
@@ -1229,7 +1326,7 @@ export function ModelPriceImportSheet({
               <label className="flex items-center gap-2 text-sm">
                 <Checkbox
                   checked={local}
-                  disabled={applying || !!pendingApply}
+                  disabled={applying || !!pendingApply || !supportsInline}
                   onCheckedChange={(v) => {
                     resetCatalog('')
                     setLocal(v === true)
@@ -1237,6 +1334,9 @@ export function ModelPriceImportSheet({
                 />
                 {t('localCatalog.title')}
               </label>
+              {!supportsInline ? (
+                <p className="text-muted-foreground text-xs">{t('operationState.unsupported')}</p>
+              ) : null}
               {local ? (
                 <>
                   <p className="text-muted-foreground text-xs">{t('localCatalog.help')}</p>
@@ -1281,7 +1381,7 @@ export function ModelPriceImportSheet({
                   <Button
                     type="button"
                     variant="outline"
-                    disabled={busy || !catalogText.trim() || !targets.length}
+                    disabled={busy || cachePolicyBlocked || !catalogText.trim() || !targets.length}
                     onClick={() => void requestServerPreview()}
                   >
                     {t('billingPage.prices.import.refreshServerPreview')}
@@ -1423,17 +1523,12 @@ export function ModelPriceImportSheet({
               <span className="text-muted-foreground">
                 {t('billingPage.prices.import.defaultMultiplier')}
               </span>
-              <Input
-                type="number"
-                min="0.01"
-                step="0.1"
+              <MultiplierInput
                 value={policy.defaultMultiplier}
                 disabled={busy}
-                onChange={(event) =>
-                  setPolicy((current) => ({
-                    ...current,
-                    defaultMultiplier: normalizeMultiplier(Number(event.target.value)),
-                  }))
+                onDirty={setEditingMultiplier}
+                onCommit={(defaultMultiplier) =>
+                  setPolicy((current) => ({ ...current, defaultMultiplier }))
                 }
               />
             </label>
@@ -1625,17 +1720,11 @@ export function ModelPriceImportSheet({
                         <span className="text-muted-foreground">
                           {t('billingPage.prices.import.ruleMultiplier')}
                         </span>
-                        <Input
-                          type="number"
-                          min="0.01"
-                          step="0.1"
+                        <MultiplierInput
                           value={rule.multiplier}
                           disabled={busy}
-                          onChange={(event) =>
-                            updateRule(rule.id, {
-                              multiplier: normalizeMultiplier(Number(event.target.value)),
-                            })
-                          }
+                          onDirty={setEditingMultiplier}
+                          onCommit={(multiplier) => updateRule(rule.id, { multiplier })}
                         />
                       </label>
                       <div className="flex gap-1">
@@ -1758,11 +1847,16 @@ export function ModelPriceImportSheet({
                   </div>
                 </div>
 
+                {!cacheConflict && (cacheLocked || !policy.includeCachePrices) ? (
+                  <p className="text-muted-foreground text-xs">
+                    {t(cacheLocked ? 'localCatalog.cacheLocked' : 'localCatalog.cacheExcluded')}
+                  </p>
+                ) : null}
                 <div className="flex flex-wrap gap-4 text-xs">
                   <label className="flex min-h-9 items-center gap-2">
                     <Checkbox
                       checked={policy.includeCachePrices}
-                      disabled={busy}
+                      disabled={busy || cacheLocked}
                       onCheckedChange={(checked) =>
                         setPolicy((current) => ({
                           ...current,
@@ -1846,7 +1940,7 @@ export function ModelPriceImportSheet({
                 type="button"
                 variant="outline"
                 size="md"
-                disabled={!preview}
+                disabled={!previewReady}
                 onClick={exportPreview}
               >
                 <Download className="size-4" />
@@ -1856,7 +1950,7 @@ export function ModelPriceImportSheet({
                 type="button"
                 variant="outline"
                 size="md"
-                disabled={busy || targets.length === 0}
+                disabled={busy || cachePolicyBlocked || targets.length === 0}
                 onClick={() => void (serverEnabled ? requestServerPreview() : loadCatalog())}
               >
                 {previewLoading || catalogLoading ? (
@@ -2235,20 +2329,16 @@ export function ModelPriceImportSheet({
                           : '—'}
                       </TableCell>
                       <TableCell className="align-top">
-                        <Input
-                          size="md"
-                          className="w-24 font-mono text-xs"
-                          type="number"
-                          min="0.01"
-                          step="0.1"
+                        <MultiplierInput
                           value={policy.rowMultipliers[row.key] ?? row.multiplier}
                           disabled={busy || !row.official}
-                          aria-label={t('billingPage.prices.import.rowMultiplier', {
+                          label={t('billingPage.prices.import.rowMultiplier', {
                             model: row.model,
                             tier: tierLabel,
                             band: bandLabel,
                           })}
-                          onChange={(event) => setRowMultiplier(row, Number(event.target.value))}
+                          onDirty={setEditingMultiplier}
+                          onCommit={(multiplier) => setRowMultiplier(row, multiplier)}
                         />
                       </TableCell>
                       <TableCell className="align-top">
@@ -2388,10 +2478,13 @@ export function ModelPriceImportSheet({
             </div>
           </section>
         ) : null}
-
-        {error ? <p className="text-destructive text-xs leading-5">{error}</p> : null}
       </DrawerScaffoldBody>
 
+      {error ? (
+        <p role="alert" className="text-destructive shrink-0 px-4 py-2 text-xs leading-5 sm:px-5">
+          {error}
+        </p>
+      ) : null}
       <DrawerScaffoldFooter>
         {applyResult ? (
           <Button type="button" onClick={onCancel}>
@@ -2461,7 +2554,9 @@ export function ModelPriceImportSheet({
           <AlertDialogFooter>
             <AlertDialogCancel disabled={applying}>{t('common.cancel')}</AlertDialogCancel>
             <AlertDialogAction
-              disabled={applying || (selectedSummary.overwrites > 0 && !overwriteAcknowledged)}
+              disabled={
+                busy || applyBlocked || (selectedSummary.overwrites > 0 && !overwriteAcknowledged)
+              }
               onClick={() => void handleApply()}
             >
               {applying ? <Loader2 className="size-4 animate-spin" /> : null}

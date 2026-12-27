@@ -32,16 +32,20 @@ export function TransactionControl() {
       ? t('operationState.loading')
       : !data
         ? t('operationState.unsupported')
-        : !data.enabled
-          ? t('transactions.off')
-          : data.effective
-            ? t('transactions.active')
-            : t('transactions.inactive')
+        : data.enabled && data.expiresAt === null
+          ? t('operationState.invalid')
+          : remaining === 0
+            ? t(query.isFetching ? 'transactions.check' : 'transactions.expired')
+            : !data.enabled
+              ? t('transactions.off')
+              : data.effective
+                ? t('transactions.active')
+                : t('transactions.inactive')
   const time =
     remaining === null
       ? null
       : remaining === 0
-        ? t('transactions.check')
+        ? null
         : [Math.floor(remaining / 3600), Math.floor(remaining / 60) % 60, remaining % 60]
             .map((part) => String(part).padStart(2, '0'))
             .join(':')
@@ -71,7 +75,7 @@ export function TransactionControl() {
         >
           <Timer aria-hidden="true" />
           <span className="truncate">{t('transactions.title')}</span>
-          {data?.enabled && time ? ' · ' + time : null}
+          {!query.isError && data?.enabled && time ? ' · ' + time : null}
         </Button>
         <span role="status" className="text-muted-foreground text-center text-xs wrap-anywhere">
           {state}
@@ -90,7 +94,7 @@ export function TransactionControl() {
             })}
           </p>
         ) : null}
-        {data?.enabled ? (
+        {query.isError ? null : data?.enabled ? (
           <div className="grid gap-2 text-sm">
             {!data.effective ? (
               <p className="text-warning-foreground">{t('transactions.debug')}</p>
@@ -99,8 +103,8 @@ export function TransactionControl() {
               <p>
                 {t('transactions.until', {
                   time: new Date(data.expiresAt).toLocaleString(i18n.language),
-                })}{' '}
-                · {time}
+                })}
+                {time ? ' · ' + time : null}
               </p>
             ) : (
               <p>{t('operationState.invalid')}</p>

@@ -14,6 +14,7 @@ import {
   priceDimensions,
 } from '@/lib/api/management/advanced-prices'
 import {
+  billingSettingsErrorKey,
   fetchChargeRecords,
   normalizeBillingSettingsResponse,
   normalizeChargeRecord,
@@ -86,14 +87,54 @@ test('settings distinguish unavailable, invalid and explicit false, and patch on
   expect(unpricedDispatchSupport({ homeVersion: 'v1.3.3' })).toBe('storageOnly')
   expect(unpricedDispatchSupport({ homeCommit: '63e583b8' })).toBe('verified')
   expect(unpricedDispatchSupport({})).toBe('unknown')
+  expect(unpricedDispatchSupport({ homeCommit: 'future-build' }, true)).toBe('verified')
+  expect(unpricedDispatchSupport({ homeCommit: '63e583b' }, false)).toBe('unsupported')
+  expect(unpricedDispatchSupport({}, true, 'home-cluster')).toBe('nodeOnly')
+  expect(unpricedDispatchSupport({ homeCommit: '63e583b' }, undefined, 'home-cluster')).toBe(
+    'nodeOnly',
+  )
+  expect(unpricedDispatchSupport({}, true, 'home-standalone')).toBe('verified')
+  expect(unpricedDispatchSupport({}, false, 'home-cluster')).toBe('unsupported')
+  expect(unpricedDispatchSupport({ homeVersion: 'v1.3.3' }, undefined, 'home-cluster')).toBe(
+    'storageOnly',
+  )
   const calls = capture(() => ({ ...base, allow_unpriced_models: false }))
   expect(
     (await updateBillingSettings(session, { allowUnpricedModels: false })).allowUnpricedModels,
   ).toBe(false)
   await updateBillingSettings(session, { reportTimezone: 'UTC' })
-  expect(calls.map(body)).toEqual([{ allow_unpriced_models: false }, { report_timezone: 'UTC' }])
+  expect(calls.filter((c) => c.method === 'patch').map(body)).toEqual([
+    { allow_unpriced_models: false },
+    { report_timezone: 'UTC' },
+  ])
   await expect(updateBillingSettings(session, { allowUnpricedModels: true })).rejects.toThrow()
-  expect(calls.map((c) => c.method)).toEqual(['patch', 'patch', 'patch', 'get'])
+  expect(calls.map((c) => c.method)).toEqual(['patch', 'get', 'patch', 'patch', 'get'])
+})
+
+test('the dispatch switch verifies the persisted value even after an empty PATCH response', async () => {
+  const calls = capture((request) =>
+    request.method === 'patch'
+      ? null
+      : {
+          report_timezone: 'UTC',
+          allow_unpriced_models: true,
+          public_model_pricing: true,
+        },
+  )
+  expect(await updateBillingSettings(session, { allowUnpricedModels: true })).toMatchObject({
+    allowUnpricedModels: true,
+    publicModelPricing: true,
+  })
+  expect(calls.map((request) => request.method)).toEqual(['patch', 'get'])
+  expect(body(calls[0])).toEqual({ allow_unpriced_models: true })
+  const error = (status: number) => ({
+    isAxiosError: true,
+    response: { status, data: { error: 'not available' } },
+  })
+  expect(billingSettingsErrorKey(error(404))).toBe('operationState.unsupported')
+  expect(billingSettingsErrorKey(error(403))).toBe('operationState.forbidden')
+  expect(billingSettingsErrorKey(error(500))).toBe('operationState.unavailable')
+  expect(billingSettingsErrorKey(error(500), true)).toBe('operationState.unconfirmed')
 })
 
 test('transaction TTL is integral, explicit off omits duration, debug-off is not effective', () => {
@@ -134,6 +175,48 @@ test('charge diagnostics stay scoped to the paged list, zero is retained and his
   const old = normalizeChargeRecord({})
   expect(old.billingMultiplier).toBeNull()
   expect(old.hasDiagnostic).toBe(false)
+  expect(old.inputTokens).toBeNull()
+  expect(old.priceSnapshot).toMatchObject({
+    recorded: false,
+    requestPrice: null,
+    cacheReadPricePerMillion: null,
+  })
+  const historical = { matched_price_rule: 'default:zero', amount: 0, cost_diagnostic: '' }
+  expect(normalizeChargeRecord(historical)).toMatchObject({
+    costDiagnostic: 'unpriced_model',
+    diagnosticInferred: true,
+    hasDiagnostic: true,
+  })
+  expect(normalizeChargeRecord({ ...historical, amount: 1 }).costDiagnostic).toBe('')
+  expect(
+    normalizeChargeRecord({ ...historical, cost_diagnostic: 'zero_price' }).costDiagnostic,
+  ).toBe('zero_price')
+  expect(
+    normalizeChargeRecord({
+      ...historical,
+      cost_diagnostic: 'unpriced_model',
+      cost_diagnostic_inferred: true,
+    }).diagnosticInferred,
+  ).toBe(true)
+  expect(normalizeChargeRecord({ matched_price_rule: 'default:zero' })).toMatchObject({
+    costDiagnostic: 'unpriced_model',
+    hasDiagnostic: false,
+  })
+  expect(
+    normalizeChargeRecord({
+      input_tokens: 0,
+      price_snapshot: { input_price_per_million: 0, token_buckets: { output: 0 } },
+    }),
+  ).toMatchObject({
+    inputTokens: 0,
+    outputTokens: null,
+    priceSnapshot: {
+      recorded: true,
+      inputPricePerMillion: 0,
+      outputPricePerMillion: null,
+      tokenBuckets: { cacheRead: null, output: 0 },
+    },
+  })
   const item = normalizeChargeRecord({
     amount: 1.5,
     base_amount: 0,
@@ -233,7 +316,7 @@ test('model diagnostics separate registration and history from current blocking'
         block_reason: 'none',
         status: 'error',
         unavailable: true,
-        last_error: { status_code: 499 },
+        last_error: { http_status: 499, code: 'connection_lifecycle' },
       },
     ],
   }
@@ -244,7 +327,20 @@ test('model diagnostics separate registration and history from current blocking'
   }
   expect(
     parseModelStates({ ...root, credentials: [credential] }).credentials[0].models[0],
-  ).toMatchObject({ blocked: false, registered: false, history: 'error', errorCode: 499 })
+  ).toMatchObject({
+    blocked: false,
+    registered: false,
+    history: 'error',
+    httpStatus: 499,
+    errorCode: 'connection_lifecycle',
+  })
+  const legacy = {
+    ...credential,
+    models: [{ ...credential.models[0], last_error: { status_code: 429 } }],
+  }
+  expect(
+    parseModelStates({ ...root, credentials: [legacy] }).credentials[0].models[0],
+  ).toMatchObject({ httpStatus: 429, errorCode: null })
   const calls = capture(() => ({ ...root, credential }))
   await fetchModelStates(session, 'a/b', { model: ' test ' }, signal)
   expect(calls[0].url).toBe('/credentials/a%2Fb/model-states')
@@ -318,6 +414,43 @@ test('unlink uses the user identity and a bodyless request', async () => {
       c.headers['X-Management-Key'],
     ]),
   ).toEqual([['delete', '/email', undefined, 'Bearer user-token', undefined]])
+})
+
+test('billing and transaction declarations distinguish absent capabilities from disabled ones', async () => {
+  for (const flag of [true, false, undefined]) {
+    capture((c) =>
+      c.url === '/config'
+        ? { 'config-version': 8 }
+        : c.url === '/capabilities'
+          ? {
+              capabilities: {
+                billing_unpriced_dispatch: flag,
+                billing_catalog_json: flag,
+                billing_import_cache_prices: flag,
+                billing_cost_diagnostics: flag,
+                billing_advanced_prices: flag,
+                transaction_details: flag,
+              },
+            }
+          : {},
+    )
+    const { capabilities } = await probeManagementRuntime(session)
+    expect(capabilities.billingUnpricedDispatch).toBe(flag)
+    expect(capabilities.billingCatalogJson).toBe(flag)
+    expect(capabilities.billingImportCachePrices).toBe(flag)
+    expect(capabilities.billingCostDiagnostics).toBe(flag)
+    expect(capabilities.billingAdvancedPrices).toBe(flag)
+    expect(capabilities.transactionDetails).toBe(flag)
+  }
+})
+
+test('a failed capability read leaves cache price exclusion unconfirmed', async () => {
+  capture((request) => {
+    if (request.url === '/capabilities') throw new Error('timeout')
+    return request.url === '/config' ? { 'config-version': 8 } : {}
+  })
+  const { capabilities } = await probeManagementRuntime(session)
+  expect(capabilities.billingImportCachePrices).toBeUndefined()
 })
 
 test('session support requires an explicit capability and never probes a tree or the queue', async () => {

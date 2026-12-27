@@ -9,9 +9,10 @@ import {
 } from '@/lib/api/management/transaction-details'
 
 export function useTransactionDetails() {
-  const { session, connectedAt, connected } = useManagementSession()
+  const { session, connectedAt, connected, capabilities, runtimeMode } = useManagementSession()
+  const supported = capabilities.transactionDetails ?? runtimeMode !== 'cpa'
   const client = useQueryClient()
-  const queryKey = ['transaction-details', session.baseUrl, connectedAt]
+  const queryKey = ['transaction-details', session.baseUrl, connectedAt, supported]
   const update = useMutation({
     mutationKey: queryKey,
     retry: false,
@@ -30,7 +31,8 @@ export function useTransactionDetails() {
     retry: false,
     refetchOnWindowFocus: false,
     refetchOnMount: 'always',
-    queryFn: ({ signal }) => fetchTransactionDetails(session, signal),
+    queryFn: ({ signal }) =>
+      supported ? fetchTransactionDetails(session, signal) : Promise.resolve(null),
     refetchInterval: (q) => (q.state.data?.enabled ? 30000 : false),
   })
   const { refetch } = query

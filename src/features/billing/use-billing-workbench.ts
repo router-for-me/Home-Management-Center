@@ -6,6 +6,7 @@ import type { BillingTab } from '@/features/billing/billing-model'
 import { useModelPriceRules } from '@/features/billing/use-model-price-rules'
 import {
   BillingSettingsUnconfirmed,
+  billingSettingsErrorKey,
   createModelPrice,
   deleteModelPrice,
   fetchBalanceRecords,
@@ -93,20 +94,17 @@ export function useBillingWorkbench(
 ) {
   const queryClient = useQueryClient()
   const { session, connected, checking, connectedAt, ready, runtimeMode } = useManagementSession()
-  const dispatchSupport = useCapabilityStore((s) => unpricedDispatchSupport(s.serverInfo))
+  const capabilities = useCapabilityStore((s) => s.capabilities)
+  const dispatchSupport = useCapabilityStore((s) =>
+    unpricedDispatchSupport(s.serverInfo, s.capabilities.billingUnpricedDispatch, s.runtimeMode),
+  )
   const billingSettingsQueryKey = ['billing', 'settings', session.baseUrl, connectedAt]
   const writingSettings = useIsMutating({ mutationKey: billingSettingsQueryKey }) > 0
   const billingSettingsQuery = useQuery({
     queryKey: billingSettingsQueryKey,
     enabled: ready && !writingSettings,
     retry: false,
-    queryFn: async ({ signal }) => {
-      try {
-        return await fetchBillingSettings(session, signal)
-      } catch (error) {
-        throw toBillingApiError(error)
-      }
-    },
+    queryFn: ({ signal }) => fetchBillingSettings(session, signal),
   })
   const reportTimezone = billingSettingsQuery.data?.reportTimezone ?? null
   const reportReady =
@@ -318,6 +316,7 @@ export function useBillingWorkbench(
     runtimeMode,
     reportTimezone,
     modelPriceImportPreferenceScope: session.baseUrl,
+    modelPriceImportSession: JSON.stringify([session.baseUrl, connectedAt]),
     overview: overviewQuery.data?.overview ?? null,
     overviewFetchedAt: overviewQuery.data?.fetchedAt ?? null,
     overviewLoading: billingSettingsQuery.isLoading || overviewQuery.isLoading,
@@ -327,12 +326,17 @@ export function useBillingWorkbench(
       : overviewQuery.error
         ? toError(overviewQuery.error).message
         : null,
-    diagnosticUnsupported: chargesQuery.data?.items.some(
-      (row) =>
-        !row.hasDiagnostic ||
-        (diagnostic !== 'all' &&
-          (diagnostic === 'any' ? !row.costDiagnostic : row.costDiagnostic !== diagnostic)),
-    ),
+    advancedPricing: capabilities.billingAdvancedPrices !== false,
+    catalogJson: capabilities.billingCatalogJson !== false,
+    importCachePrices: capabilities.billingImportCachePrices,
+    diagnosticUnsupported:
+      capabilities.billingCostDiagnostics === false ||
+      chargesQuery.data?.items.some(
+        (row) =>
+          (capabilities.billingCostDiagnostics !== true && !row.hasDiagnostic) ||
+          (diagnostic !== 'all' &&
+            (diagnostic === 'any' ? !row.costDiagnostic : row.costDiagnostic !== diagnostic)),
+      ),
     charges: chargesQuery.data?.items ?? [],
     chargesTotal: chargesQuery.data?.total ?? 0,
     chargesLoading: billingSettingsQuery.isLoading || chargesQuery.isLoading,
@@ -358,11 +362,17 @@ export function useBillingWorkbench(
     modelPricesFetching: modelPricesQuery.isFetching,
     modelPricesError: modelPricesQuery.error ? toError(modelPricesQuery.error).message : null,
     dispatchSupport,
+    settingsScope: JSON.stringify([
+      session.baseUrl,
+      connectedAt,
+      billingSettingsQuery.data?.allowUnpricedModels,
+      dispatchSupport,
+    ]),
     billingSettings: billingSettingsQuery.data ?? null,
     billingSettingsLoading: billingSettingsQuery.isLoading,
     billingSettingsFetching: billingSettingsQuery.isFetching,
     billingSettingsError: billingSettingsQuery.error
-      ? toError(billingSettingsQuery.error).message
+      ? billingSettingsErrorKey(billingSettingsQuery.error)
       : null,
     billingTierDiagnostics: billingTierDiagnosticsQuery.data ?? null,
     billingTierDiagnosticsFetching: billingTierDiagnosticsQuery.isFetching,

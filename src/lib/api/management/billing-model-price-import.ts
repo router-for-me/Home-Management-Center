@@ -16,10 +16,12 @@ import type { ManagementSessionInput } from './types'
 
 type ModelPriceImportErrorCode =
   | 'unsupported'
+  | 'missing_preview'
   | 'conflict'
   | 'expired'
   | 'stale'
   | 'invalid'
+  | 'invalid_catalog'
   | 'catalog_unavailable'
   | 'server'
   | 'network'
@@ -33,6 +35,7 @@ export class ModelPriceImportError extends Error {
     code: ModelPriceImportErrorCode,
     status: number | null,
     cause?: unknown,
+    readonly operationAccepted = false,
   ) {
     super(message, { cause })
     this.name = 'ModelPriceImportError'
@@ -346,12 +349,17 @@ function assertPreviewPriceEvidence(
     invalidResponse(`row ${row.key} multiplier does not match requested policy`)
   }
 
+  const includeCache = input.policy.includeCachePrices
+  if (!includeCache && row.official.pricingExpr?.trim())
+    invalidResponse('cannot exclude cache rates from a pricing expression')
   for (const key of dimensionKeys) {
     const official = row.official[key]
     const final = row.final[key]
     // Home rounds optional rates to eight decimals during import.
     const expected =
-      official == null ? undefined : Math.round(official * row.multiplier * 1e8) / 1e8
+      official == null || (!includeCache && key.startsWith('cacheWrite'))
+        ? undefined
+        : Math.round(official * row.multiplier * 1e8) / 1e8
     if (
       expected === undefined ? final !== undefined : final == null || !numbersEqual(final, expected)
     ) {
@@ -364,7 +372,6 @@ function assertPreviewPriceEvidence(
   ) {
     invalidResponse(`row ${row.key} pricing expression mismatch`)
   }
-  const includeCache = input.policy.includeCachePrices
   const expectedFinal = {
     input: row.official.input * row.multiplier,
     output: row.official.output * row.multiplier,
@@ -769,8 +776,10 @@ export function classifyModelPriceImportErrorStatus(
   operationAccepted = false,
   backendCode?: string,
 ): ModelPriceImportErrorCode {
+  if (operationAccepted) return status === null ? 'network' : 'server'
+  if (status === 404 && backendCode === 'import_preview_not_found') return 'missing_preview'
+  if (status === 422 && backendCode === 'invalid_import_catalog') return 'invalid_catalog'
   if (status === 502 && backendCode === 'models_dev_fetch_failed') return 'catalog_unavailable'
-  if (operationAccepted && (status === 404 || status === 405)) return 'server'
   return status === 404 || status === 405
     ? 'unsupported'
     : status === 409
@@ -787,7 +796,7 @@ export function classifyModelPriceImportErrorStatus(
 }
 
 function classifyError(error: unknown, operationAccepted = false) {
-  if (error instanceof ModelPriceImportError) return error
+  if (error instanceof ModelPriceImportError && !operationAccepted) return error
   const status = axios.isAxiosError(error) ? (error.response?.status ?? null) : null
   const normalized = toManagementApiError(error)
   const code = classifyModelPriceImportErrorStatus(
@@ -795,7 +804,63 @@ function classifyError(error: unknown, operationAccepted = false) {
     operationAccepted,
     normalized.backendCode,
   )
-  return new ModelPriceImportError(normalized.message, code, status, error)
+  return new ModelPriceImportError(normalized.message, code, status, error, operationAccepted)
+}
+
+export function importErrorKey(error: unknown, local = false) {
+  if (error instanceof Error && error.message === 'catalog_size') return 'localCatalog.limit'
+  if (!(error instanceof ModelPriceImportError))
+    return 'billingPage.prices.import.serverPreviewFailed'
+  if (error.status === 401 || error.status === 403) return 'operationState.forbidden'
+  if (error.status === 413) return 'localCatalog.limit'
+  switch (error.code) {
+    case 'network':
+      return 'localCatalog.network'
+    case 'unsupported':
+      return 'operationState.unsupported'
+    case 'catalog_unavailable':
+      return local ? 'localCatalog.format' : 'billingPage.prices.import.catalogFailed'
+    case 'invalid_catalog':
+      return 'localCatalog.format'
+    case 'missing_preview':
+      return 'billingPage.prices.import.previewInvalid.missing'
+    case 'expired':
+      return 'billingPage.prices.import.previewInvalid.expired'
+    case 'stale':
+    case 'conflict':
+      return 'billingPage.prices.import.previewInvalid.stale'
+    case 'invalid':
+      return error.status == null ? 'localCatalog.rejected' : 'localCatalog.policy'
+    default:
+      return 'billingPage.prices.import.serverPreviewFailed'
+  }
+}
+
+export function modelPriceImportApplyFailure(error: unknown, recovering = false) {
+  const unknown = {
+    action: 'recover',
+    messageKey: 'billingPage.prices.import.recovery.unknownError',
+  } as const
+  if (!(error instanceof ModelPriceImportError)) return unknown
+  if (error.operationAccepted)
+    return {
+      action: 'recover',
+      messageKey: 'billingPage.prices.import.recovery.pollFailed',
+    } as const
+  if (['missing_preview', 'expired', 'stale', 'conflict'].includes(error.code))
+    return { action: 'refresh', messageKey: importErrorKey(error) } as const
+  if (error.status === 422)
+    return { action: 'rejected', messageKey: 'billingPage.prices.import.invalidApply' } as const
+  if (error.status === null || ![400, 401, 403, 404, 405, 413].includes(error.status))
+    return unknown
+  // Refusing a replay at the gateway says nothing about the original submission.
+  const messageKey =
+    error.status === 413
+      ? 'billingPage.prices.import.applyTooLarge'
+      : error.status === 400
+        ? 'billingPage.prices.import.invalidApply'
+        : importErrorKey(error)
+  return { action: recovering ? 'recover' : 'rejected', messageKey } as const
 }
 
 export function toModelPriceImportPreviewPayload(input: ModelPriceImportPreviewInput) {
@@ -829,7 +894,8 @@ export function toModelPriceImportPreviewPayload(input: ModelPriceImportPreviewI
         source_models: rule.sourceModels,
       })),
       row_multipliers: input.policy.rowMultipliers,
-      include_cache_prices: input.policy.includeCachePrices,
+      // Older builds always include cache rates. Only send an explicit opt-out.
+      ...(input.policy.includeCachePrices ? {} : { include_cache_prices: false }),
       include_zero_cost: input.policy.includeZeroCost,
     },
     match_overrides: input.matchOverrides

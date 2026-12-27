@@ -3,12 +3,29 @@ import { tanstackRouter } from '@tanstack/router-plugin/rspack'
 import { defineConfig } from '@rsbuild/core'
 import { pluginReact } from '@rsbuild/plugin-react'
 import tailwindcss from '@tailwindcss/postcss'
+import { execFileSync } from 'node:child_process'
 import type { IncomingMessage } from 'node:http'
 import { fileURLToPath } from 'node:url'
 
 const srcPath = fileURLToPath(new URL('./src', import.meta.url))
 const managementProxyTarget =
   process.env.MANAGEMENT_DEV_PROXY_TARGET?.trim() || 'http://127.0.0.1:8327'
+
+function panelRevision() {
+  try {
+    const head = execFileSync('git', ['rev-parse', '--short=12', 'HEAD'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim()
+    const dirty = execFileSync('git', ['status', '--porcelain', '--untracked-files=no'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim()
+    return dirty ? head + '+' : head
+  } catch {
+    return ''
+  }
+}
 
 function isHtmlNavigationRequest(req: IncomingMessage) {
   return req.method === 'GET' && String(req.headers.accept ?? '').includes('text/html')
@@ -102,6 +119,7 @@ export default defineConfig(({ command }) => {
           },
         },
     source: {
+      define: { 'import.meta.env.PUBLIC_HMC_COMMIT': JSON.stringify(panelRevision()) },
       entry: {
         index: './src/entries/bridge.tsx',
         management: './src/entries/management.tsx',
