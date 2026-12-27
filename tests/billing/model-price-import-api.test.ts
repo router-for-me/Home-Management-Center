@@ -1,7 +1,12 @@
+import axios, { AxiosError } from 'axios'
 import { describe, expect, test } from 'bun:test'
 
 import {
+  ModelPriceImportError,
+  applyModelPriceImport,
   classifyModelPriceImportErrorStatus,
+  importErrorKey,
+  modelPriceImportApplyFailure,
   normalizeModelPriceImportApplyResult,
   normalizeModelPriceImportOperationProgress,
   normalizeModelPriceImportPreview,
@@ -493,4 +498,123 @@ test('online catalogs enforce the selected format and verify optional dimensions
   Object.assign(row.official, { image: 0 })
   Object.assign(row.final, { image: 10 })
   expect(() => normalizeModelPriceImportPreview(response, input)).toThrow('final image')
+})
+
+test('cache exclusion checks base and duration rates and protects expression pricing', () => {
+  const input = createPreviewInput()
+  expect(toModelPriceImportPreviewPayload(input).policy.include_cache_prices).toBeUndefined()
+  input.policy.includeCachePrices = false
+  expect(toModelPriceImportPreviewPayload(input).policy.include_cache_prices).toBe(false)
+  const response = createPreviewResponse()
+  expect(() => normalizeModelPriceImportPreview(response, input)).toThrow('cacheRead')
+  for (const row of response.preview.rows) {
+    Object.assign(row.official, {
+      cache_write_30m: 1,
+      cache_write_1h: 2,
+      cache_write_12h: 3,
+      reasoning: 4,
+    })
+    Object.assign(row.final, { cache_read: 0, cache_write: 0, reasoning: 4 })
+  }
+  expect(normalizeModelPriceImportPreview(response, input).rows[0].final?.reasoning).toBe(4)
+  const row = response.preview.rows[0]
+  Object.assign(row.final, { cache_write_30m: 1 })
+  expect(() => normalizeModelPriceImportPreview(response, input)).toThrow('cacheWrite30m')
+  Object.assign(row.official, { pricing_expr: 'cr * 1' })
+  expect(() => normalizeModelPriceImportPreview(response, input)).toThrow('pricing expression')
+})
+
+test('preview messages distinguish unsupported routes, invalid catalogs, stale settings, validation and outages', () => {
+  const error = (status: number | null, backend?: string) =>
+    new ModelPriceImportError(
+      'fixture',
+      classifyModelPriceImportErrorStatus(status, false, backend),
+      status,
+    )
+  expect(importErrorKey(error(404), true)).toBe('operationState.unsupported')
+  expect(importErrorKey(error(422, 'invalid_import_catalog'), true)).toBe('localCatalog.format')
+  expect(importErrorKey(error(502, 'models_dev_fetch_failed'), true)).toBe('localCatalog.format')
+  expect(importErrorKey(error(403), true)).toBe('operationState.forbidden')
+  expect(importErrorKey(error(412))).toBe('billingPage.prices.import.previewInvalid.stale')
+  expect(importErrorKey(error(null))).toBe('localCatalog.network')
+  expect(importErrorKey(error(500))).toBe('billingPage.prices.import.serverPreviewFailed')
+  expect(importErrorKey(new ModelPriceImportError('fixture', 'invalid', null))).toBe(
+    'localCatalog.rejected',
+  )
+})
+
+test('apply distinguishes a missing preview, a missing route and a rejected request', () => {
+  const failure = (status: number | null, code?: string, retry = false) =>
+    modelPriceImportApplyFailure(
+      new ModelPriceImportError(
+        'fixture',
+        classifyModelPriceImportErrorStatus(status, false, code),
+        status,
+      ),
+      retry,
+    )
+  expect(failure(404, 'import_preview_not_found')).toEqual({
+    action: 'refresh',
+    messageKey: 'billingPage.prices.import.previewInvalid.missing',
+  })
+  expect(failure(404)).toEqual({ action: 'rejected', messageKey: 'operationState.unsupported' })
+  for (const status of [401, 403]) {
+    expect(failure(status)).toEqual({ action: 'rejected', messageKey: 'operationState.forbidden' })
+    expect(failure(status, undefined, true).action).toBe('recover')
+  }
+  expect(failure(413)).toEqual({
+    action: 'rejected',
+    messageKey: 'billingPage.prices.import.applyTooLarge',
+  })
+  for (const status of [400, 422]) expect(failure(status).action).toBe('rejected')
+  for (const status of [409, 410, 412]) expect(failure(status).action).toBe('refresh')
+  for (const status of [null, 500, 502]) expect(failure(status).action).toBe('recover')
+  expect(
+    modelPriceImportApplyFailure(new ModelPriceImportError('invalid result', 'invalid', null))
+      .action,
+  ).toBe('recover')
+})
+
+test('a failed status read after acceptance never discards the apply recovery key', async () => {
+  const adapter = axios.defaults.adapter
+  const calls: string[] = []
+  try {
+    axios.defaults.adapter = async (config) => {
+      calls.push(config.url!)
+      const response = { config, headers: {}, statusText: 'fixture' }
+      if (config.method === 'post') {
+        return {
+          ...response,
+          status: 202,
+          data: {
+            operation_id: 'op',
+            preview_id: 'preview-1',
+            status: 'pending',
+            atomic: true,
+            progress: { completed: 0, total: 2 },
+            poll_after_ms: 10,
+          },
+        }
+      }
+      throw new AxiosError('Denied', undefined, config, undefined, {
+        ...response,
+        status: 403,
+        data: { error: 'forbidden' },
+      })
+    }
+    const failure = await applyModelPriceImport(
+      { baseUrl: 'https://test.invalid', managementKey: 'fixture' },
+      createApplyInput(),
+    ).catch((error) => modelPriceImportApplyFailure(error))
+    expect(calls).toEqual([
+      '/billing/model-prices/import/apply',
+      '/billing/model-prices/import/operations/op',
+    ])
+    expect(failure).toEqual({
+      action: 'recover',
+      messageKey: 'billingPage.prices.import.recovery.pollFailed',
+    })
+  } finally {
+    axios.defaults.adapter = adapter
+  }
 })

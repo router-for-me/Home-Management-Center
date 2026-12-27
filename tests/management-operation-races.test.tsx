@@ -399,11 +399,15 @@ test('settings GETs started before or during PATCH cannot overwrite the confirme
   const patch = Promise.withResolvers<void>()
   const signals: InternalAxiosRequestConfig['signal'][] = []
   let delay = false
+  let saved = false
   axios.defaults.adapter = async (config) => {
     if (config.method === 'patch') {
       await patch.promise
+      saved = true
       return reply(config, { ...settings, allow_unpriced_models: false })
     }
+    // Only the verification GET starts after the write. Earlier reads stay stale.
+    if (saved) return reply(config, { ...settings, allow_unpriced_models: false })
     if (delay) {
       signals.push(config.signal)
       await reads.promise

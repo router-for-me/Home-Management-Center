@@ -130,14 +130,26 @@ export const zhTW = {
       unconfirmed: '使用者已送出，倍率未確認，請重新整理核對。',
     },
     localCatalog: {
+      multiplier: '請輸入大於零的倍率，已還原原值。',
+      cacheExcluded:
+        '快取讀寫單價將設為零，寫入費用依通訊協定的輸入計費規則計算。既有分時快取單價將清除，含運算式的規則需複核。',
+      cacheLocked: '目前後端未宣告支援排除快取價格，匯入時將包含快取價格。',
+      cacheUnsupported: '已儲存的偏好設定要求排除快取價格，目前的 Home 不支援此選項。',
+      cacheUnconfirmed:
+        '無法確認目前的 Home 是否支援排除快取價格。已保留排除偏好，可重新連線後再試。',
+      includeCacheOnce: '僅本次匯入包含快取價格',
+      policy: '請檢查匯入目標、比對規則與倍率。',
+      format: '無法解析目錄，請核對所選格式與 JSON 內容。',
+      network: '無法連線至 Home。請檢查網路後重試。',
       title: '本機 JSON 目錄',
       help: '選擇檔案或貼上內容。按下預覽後會將目錄送至目前的 Home。',
       paste: '貼上目錄 JSON',
       invalid: '請提供有效的非空 JSON 物件。',
       limit: '完整預覽請求不可超過 16 MiB。',
-      rejected: '無法確認本機目錄預覽。請檢查格式及後端支援。',
+      rejected: '傳回的價格或目錄來源與預覽請求不符，已阻止匯入。',
     },
     advancedPrice: {
+      unavailable: '目前後端不支援進階價格規則。',
       title: '進階價格規則',
       configured: '已設定',
       hint: '金額以美元計。選填單價留空時繼承基礎價格，按次費用不加收。填 0 表示免費。',
@@ -151,6 +163,7 @@ export const zhTW = {
       unconfirmed: '規則已送出，進階欄位未確認。請重新整理核對，避免重複建立。',
     },
     chargeAudit: {
+      freeMultiplier: '×0（免費）',
       filter: '費用診斷',
       all: '全部扣款',
       unpriced_model: '未設定價格',
@@ -169,7 +182,8 @@ export const zhTW = {
       mismatch: '明細合計 {{value}} 與帳本不符。',
     },
     transactions: {
-      title: '交易明細',
+      title: '逐筆交易日誌',
+      expired: '到期時間已過，請重新整理確認。',
       off: '已關閉',
       active: '目前節點已生效',
       inactive: '已開啟，目前節點未生效',
@@ -184,11 +198,16 @@ export const zhTW = {
     pricingPolicy: {
       unconfirmed: '已重新讀取計費設定，以下變更尚未確認：{{fields}}。',
       title: '允許呼叫未定價模型',
-      allow: '未符合已啟用的價格規則時以零費用記錄，標記為 unpriced_model。',
+      applyRestriction: '限制呼叫',
+      saved: '已儲存未定價模型呼叫策略。',
+      allow:
+        '開啟時，未符合已啟用價格規則的用量以零費用記錄，標記為 unpriced_model。關閉後，已綁定使用者的金鑰只能呼叫已定價的路由。',
       restrict:
         '已綁定使用者的存取金鑰將略過未定價路由，包括 ACP 外掛。已定價及明確零價的路由仍可使用。全部未定價時傳回 model_not_found。未綁定使用者的金鑰不受影響。',
       upgrade: '此版本僅儲存設定。請升級所有 Home 調度節點以啟用限制。',
       unknown: '無法確認此版本是否執行限制，請核對所有 Home 節點。',
+      nodeOnly:
+        '已確認目前的 Home 節點支援限制。請逐一核對其他調度節點，舊版本仍可能放行未定價請求。',
       confirm: '限制未定價模型呼叫？',
       stale: '設定已變更，請重新開啟核對。',
     },
@@ -1000,19 +1019,19 @@ export const zhTW = {
         modelResponseOptionDescription:
           '優先按上游實際回傳的 response_model 比對價格規則，未回傳或未命中時回退到請求模型 ID。',
         serviceTierSource: '計費 tier 來源',
-        runtimeContextTitle: '執行時計費上下文',
+        runtimeContextTitle: '全域計費與呼叫策略',
         globalBadge: '全域',
         scopedPricingSupported: '支援 Tier 與上下文分段',
         capabilityDetails: '查看價格規則能力詳情',
         schemaVersionTechnical: '後端價格規則能力版本：Rule schema v{{version}}。',
         currentRuntimeSource: '目前使用「{{source}}」選擇價格規則',
         runtimeContextDescription: '模型 ID 來源與 Tier 來源共同決定後續請求如何比對價格規則。',
-        configure: '設定比對方式',
+        configure: '設定計費比對',
         publicModelPricing: '未登入公開模型廣場價格',
         publicModelPricingDescription:
           '開啟後，未登入訪客可在模型廣場直接查看模型價格階梯、工具計費與可用性指標；關閉時需登入使用者帳號後查看。',
         dialogTitle: '設定全域計費比對',
-        dialogDescription: '分別選擇計費模型 ID 與 Tier 的取值來源。僅影響儲存後的新扣款。',
+        dialogDescription: '選擇計費模型 ID 與 Tier 的取值來源，並設定模型價格的公開範圍。',
         defaultBadge: '預設',
         requestOptionDescription:
           '使用用戶端請求攜帶的 Tier，行為穩定且相容未回傳回應 Tier 的供應商。',
@@ -1203,7 +1222,7 @@ export const zhTW = {
         cacheWritePricing: {
           noSeparateRate: '無獨立費率',
           noSeparateRateHint:
-            '快取寫入價格為 0 時不使用獨立費率。OpenAI 風格請求中的快取寫入 Token 仍按輸入價格計費；其他協定按各自的 Token bucket 計費。',
+            '寫入單價為 0 表示無獨立費率。完整的 v2 記錄按輸入價計算一般快取寫入，分時單價另計。舊記錄按協定的輸入統計方式計費。',
         },
         sources: {
           manual: '手動',
@@ -1308,16 +1327,19 @@ export const zhTW = {
           legacyPreviewBadge: '相容預覽',
           serverPreviewFailed: '無法產生服務端預覽。',
           refreshServerPreview: '重新整理預覽',
+          invalidApply: 'Home 拒絕了匯入請求。請檢查所選列和覆寫確認後再試。',
+          applyTooLarge: '匯入請求過大，請減少所選列數後再試。',
           legacyPreviewWarning:
             '目前後端不提供服務端預覽和交易套用。匹配與寫入使用相容路徑，無法防止並行價格變更。',
           serverIssuesTitle: '服務端校驗提示',
           previewInvalid: {
+            missing: '找不到伺服器預覽，請重新整理預覽後再套用。',
             expired: '服務端預覽已到期，請重新整理後再套用。',
             stale: '產生預覽後定價策略發生了變更，請重新整理預覽後再套用。',
           },
           policyTitle: '價格生成策略',
           policyHint:
-            '倍率會把官方單價轉換成 Home 絕對價格。目前匯入僅寫入 service tier=*、min input tokens=0 的基礎規則；包含額外計價維度的模型會被阻止，避免寫入不完整價格。',
+            '倍率會將目錄單價轉換為 Home 單價。匯入前請核對預覽中的上下文級距、進階單價與計價運算式。',
           defaultMultiplier: '預設倍率',
           overwriteMode: '既有規則處理',
           overwriteMissing: '只建立缺失規則',
@@ -1460,6 +1482,8 @@ export const zhTW = {
             multiple_matches_with_candidates: '多個匹配：{{matches}}',
             missing_cost: 'models.dev 條目缺少價格欄位',
             invalid_price_values: 'models.dev 包含負數或其他無效價格',
+            cache_exclusion_with_expression:
+              '計價運算式可能單獨計算快取費用，請包含快取價格後重新預覽。',
             unsupported_price_dimensions: 'models.dev 包含目前匯入流程無法完整表示的價格維度',
             invalid_preview_status: '服務端回傳了不支援的預覽狀態',
             missing_preview_action: '服務端未宣告計畫執行的操作',
@@ -1549,6 +1573,7 @@ export const zhTW = {
             retry: '安全重試原請求',
             discard: '放棄復原記錄',
             unknownError: '無法確認後端是否已完成本次套用。',
+            pollFailed: 'Home 已受理請求，暫時無法取得處理結果。請安全重試原請求。',
             storageFailed: '瀏覽器無法儲存復原記錄，因此本次套用未送出。請檢查工作階段儲存權限。',
             discardTitle: '放棄尚未確認的套用記錄？',
             discardDescription:
@@ -6103,6 +6128,7 @@ export const zhTW = {
       summary: {
         version: '版本',
         latestVersion: '最新：{{version}}',
+        panelVersion: '管理面板 {{version}}',
         endpoint: '管理端',
         masterHome: 'Master：{{home}}',
         homes: 'Home 節點',

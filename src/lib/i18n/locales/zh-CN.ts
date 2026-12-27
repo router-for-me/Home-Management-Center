@@ -130,14 +130,26 @@ export const zhCN = {
       unconfirmed: '用户已提交，倍率未确认，请刷新核对。',
     },
     localCatalog: {
+      multiplier: '请输入大于零的倍率，已恢复原值。',
+      cacheExcluded:
+        '缓存读写单价将设为零，写入费用按协议的输入计费规则计算。已有分时缓存单价将清除，含表达式的规则需复核。',
+      cacheLocked: '当前后端未声明支持排除缓存价格，导入时将包含缓存价格。',
+      cacheUnsupported: '已保存的偏好要求排除缓存价格，当前 Home 不支持此选项。',
+      cacheUnconfirmed:
+        '无法确认当前 Home 是否支持排除缓存价格。已保留排除偏好，可重新连接后重试。',
+      includeCacheOnce: '仅本次导入包含缓存价格',
+      policy: '请检查导入目标、匹配规则和倍率。',
+      format: '无法解析目录，请核对所选格式与 JSON 内容。',
+      network: '无法连接 Home。请检查网络后重试。',
       title: '本地 JSON 目录',
       help: '选择文件或粘贴内容。点击预览后会将目录发送至当前 Home。',
       paste: '粘贴目录 JSON',
       invalid: '请提供有效的非空 JSON 对象。',
       limit: '完整预览请求不能超过 16 MiB。',
-      rejected: '无法确认本地目录预览。请检查格式及后端支持。',
+      rejected: '返回的价格或目录来源与预览请求不一致，已阻止导入。',
     },
     advancedPrice: {
+      unavailable: '当前后端不支持高级价格规则。',
       title: '高级价格规则',
       configured: '已配置',
       hint: '金额以美元计。可选单价留空时继承基础价格，按次费用不加收。填 0 表示免费。',
@@ -151,6 +163,7 @@ export const zhCN = {
       unconfirmed: '规则已提交，高级字段未确认。请刷新核对，避免重复创建。',
     },
     chargeAudit: {
+      freeMultiplier: '×0（免费）',
       filter: '费用诊断',
       all: '全部扣款',
       unpriced_model: '未配置价格',
@@ -169,7 +182,8 @@ export const zhCN = {
       mismatch: '分解合计 {{value}} 与账本不符。',
     },
     transactions: {
-      title: '事务明细',
+      title: '逐笔事务日志',
+      expired: '到期时间已过，请刷新核对。',
       off: '已关闭',
       active: '当前节点生效',
       inactive: '已开启，当前节点未生效',
@@ -184,11 +198,16 @@ export const zhCN = {
     pricingPolicy: {
       unconfirmed: '已重新读取计费设置，以下更改未确认：{{fields}}。',
       title: '允许调用未定价模型',
-      allow: '未匹配启用的价格规则时按零费用记录，标记为 unpriced_model。',
+      applyRestriction: '限制调用',
+      saved: '已保存未定价模型调用策略。',
+      allow:
+        '开启时，未匹配启用价格规则的用量按零费用记录，标记为 unpriced_model。关闭后，绑定用户的密钥只能调用已定价的路由。',
       restrict:
         '绑定用户的访问密钥将跳过未定价路由，包括 ACP 插件。已定价及显式零价路由仍可用。全部未定价时返回 model_not_found。未绑定用户的密钥不受影响。',
       upgrade: '此版本仅存储设置。请升级所有 Home 调度节点以启用限制。',
       unknown: '无法确认此版本是否执行限制，请核对所有 Home 节点。',
+      nodeOnly:
+        '已确认当前 Home 节点支持限制。请逐一核对其他调度节点，旧版本仍可能放行未定价请求。',
       confirm: '限制未定价模型调用？',
       stale: '设置已变更，请重新打开核对。',
     },
@@ -998,19 +1017,19 @@ export const zhCN = {
         modelResponseOptionDescription:
           '优先按上游实际返回的 response_model 匹配价格规则，未返回或未命中时回退到请求模型 ID。',
         serviceTierSource: '计费 tier 来源',
-        runtimeContextTitle: '运行时计费上下文',
+        runtimeContextTitle: '全局计费与调用策略',
         globalBadge: '全局',
         scopedPricingSupported: '支持 Tier 与上下文分段',
         capabilityDetails: '查看价格规则能力详情',
         schemaVersionTechnical: '后端价格规则能力版本：Rule schema v{{version}}。',
         currentRuntimeSource: '当前使用「{{source}}」选择价格规则',
         runtimeContextDescription: '模型 ID 来源与 Tier 来源共同决定后续请求如何匹配价格规则。',
-        configure: '配置匹配方式',
+        configure: '配置计费匹配',
         publicModelPricing: '未登录公开模型广场价格',
         publicModelPricingDescription:
           '开启后，未登录访客可在模型广场直接查看模型价格阶梯、工具计费与可用性指标；关闭时需登录用户账号后查看。',
         dialogTitle: '配置全局计费匹配',
-        dialogDescription: '分别选择计费模型 ID 和 Tier 的取值来源。仅影响保存后的新扣款。',
+        dialogDescription: '选择计费模型 ID、Tier 的取值来源，并设置模型价格的公开范围。',
         defaultBadge: '默认',
         requestOptionDescription:
           '使用客户端请求携带的 Tier，行为稳定且兼容未返回响应 Tier 的提供商。',
@@ -1201,7 +1220,7 @@ export const zhCN = {
         cacheWritePricing: {
           noSeparateRate: '无独立费率',
           noSeparateRateHint:
-            '缓存写入价格为 0 时不使用独立费率。OpenAI 风格请求中的缓存写入 Token 仍按输入价格计费；其他协议按各自的 Token bucket 计费。',
+            '写入单价为 0 表示无独立费率。完整的 v2 记录按输入价计算普通缓存写入，分时单价另计。旧记录按协议的输入统计方式计费。',
         },
         sources: {
           manual: '手动',
@@ -1306,16 +1325,19 @@ export const zhCN = {
           legacyPreviewBadge: '兼容预览',
           serverPreviewFailed: '无法生成服务端预览。',
           refreshServerPreview: '刷新预览',
+          invalidApply: 'Home 拒绝了导入请求。请检查所选行和覆盖确认后重试。',
+          applyTooLarge: '导入请求过大，请减少所选行数后重试。',
           legacyPreviewWarning:
             '当前后端不提供服务端预览和事务应用。匹配与写入使用兼容路径，无法防止并发价格变更。',
           serverIssuesTitle: '服务端校验提示',
           previewInvalid: {
+            missing: '找不到服务端预览，请刷新预览后再应用。',
             expired: '服务端预览已过期，请刷新后再应用。',
             stale: '生成预览后定价策略发生了变化，请刷新预览后再应用。',
           },
           policyTitle: '价格生成策略',
           policyHint:
-            '倍率会把官方单价转换成 Home 绝对价格。当前导入仅写入 service tier=*、min input tokens=0 的基础规则；包含额外计价维度的模型会被阻止，避免写入不完整价格。',
+            '倍率将目录单价转换为 Home 单价。导入前请核对预览中的上下文档位、高级单价和计价表达式。',
           defaultMultiplier: '默认倍率',
           overwriteMode: '已有规则处理',
           overwriteMissing: '只创建缺失规则',
@@ -1458,6 +1480,8 @@ export const zhCN = {
             multiple_matches_with_candidates: '多个匹配：{{matches}}',
             missing_cost: 'models.dev 条目缺少价格字段',
             invalid_price_values: 'models.dev 包含负数或其他无效价格',
+            cache_exclusion_with_expression:
+              '计价表达式可能单独计算缓存费用，请包含缓存价格后重新预览。',
             unsupported_price_dimensions: 'models.dev 包含当前导入流程无法完整表示的价格维度',
             invalid_preview_status: '服务端返回了不支持的预览状态',
             missing_preview_action: '服务端未声明计划执行的操作',
@@ -1547,6 +1571,7 @@ export const zhCN = {
             retry: '安全重试原请求',
             discard: '放弃恢复记录',
             unknownError: '无法确认后端是否已经完成本次应用。',
+            pollFailed: 'Home 已受理请求，暂时无法获取处理结果。请安全重试原请求。',
             storageFailed: '浏览器无法保存恢复记录，因此本次应用未发送。请检查会话存储权限。',
             discardTitle: '放弃未确认的应用记录？',
             discardDescription:
@@ -6097,6 +6122,7 @@ export const zhCN = {
       summary: {
         version: '版本',
         latestVersion: '最新：{{version}}',
+        panelVersion: '管理面板 {{version}}',
         endpoint: '管理端',
         masterHome: 'Master：{{home}}',
         homes: 'Home 节点',

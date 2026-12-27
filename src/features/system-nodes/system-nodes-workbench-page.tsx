@@ -1482,6 +1482,7 @@ export function SystemNodesWorkbenchPage() {
     workbench.serverInfo.homeVersion ??
     workbench.serverInfo.cpaVersion ??
     t('systemNodesPage.status.unknown')
+  const panelVersion = import.meta.env.PUBLIC_HMC_COMMIT ?? ''
   const serverVersionAvailable = serverVersion !== t('systemNodesPage.status.unknown')
   const topologyGroups = deriveHomeTopologyGroups(
     workbench.snapshot.homes,
@@ -1597,9 +1598,14 @@ export function SystemNodesWorkbenchPage() {
         <SummaryCard
           label={t('systemNodesPage.summary.version')}
           value={serverVersion}
-          detail={t('systemNodesPage.summary.latestVersion', {
-            version: workbench.snapshot.latestVersion ?? t('systemNodesPage.status.unknown'),
-          })}
+          detail={[
+            t('systemNodesPage.summary.latestVersion', {
+              version: workbench.snapshot.latestVersion ?? t('systemNodesPage.status.unknown'),
+            }),
+            panelVersion && t('systemNodesPage.summary.panelVersion', { version: panelVersion }),
+          ]
+            .filter(Boolean)
+            .join(' · ')}
           tone={serverVersionAvailable ? 'success' : 'warning'}
         />
         <SummaryCard
