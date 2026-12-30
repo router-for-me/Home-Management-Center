@@ -33,8 +33,9 @@ export type AccessGroupDetailResource = {
   targetId: string
   /** Undefined for basic reads, null for a completed lookup with no canonical match. */
   credential?: ChannelGroupCredential | null
-  /** Model kind only: bound channel group IDs; empty means the binding inherits the API key scope. */
+  /** An empty model scope inherits the key only if the last channel was not removed. */
   channels: number[]
+  channelsRemoved?: boolean
   deletedAt: string | null
   createdAt: string | null
   updatedAt: string | null
@@ -163,6 +164,8 @@ function normalizeDetail(
     groupId,
     targetId,
     channels: kind === 'model' ? readNumberArray(record, ['channels']) : [],
+    channelsRemoved:
+      kind === 'model' ? (readBoolean(record, ['channels_removed']) ?? undefined) : undefined,
     deletedAt: readString(record, ['deleted_at', 'deletedAt']),
     createdAt: readString(record, ['created_at', 'createdAt']),
     updatedAt: readString(record, ['updated_at', 'updatedAt']),
@@ -362,7 +365,8 @@ export async function updateAccessGroupDetail(
     saved.groupId !== detail.groupId ||
     saved.targetId !== (model ? detail.targetId : targetId.trim()) ||
     (model &&
-      (!Object.hasOwn(row, 'channels') ||
+      (saved.channelsRemoved ||
+        !Object.hasOwn(row, 'channels') ||
         saved.channels.sort((a, b) => a - b).join(',') !== ids.join(',')))
   )
     throw new Error('binding_not_confirmed')

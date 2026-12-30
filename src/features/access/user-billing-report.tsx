@@ -1,11 +1,13 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 
 import { BarChart3, RefreshCcw, WalletCards } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { DateTimeRangePicker } from '@/components/shared/date-time-range-picker'
 import { TableEmptyState } from '@/components/shared/empty-state'
+import { useSecondaryColumns } from '@/components/shared/table-columns'
 import { TablePaginationStatus, tableHeaderClassName } from '@/components/shared/table-surface'
+import { TableSpacerRow, useVirtualTableRows } from '@/components/shared/virtual-table-rows'
 import { Button } from '@/components/ui/button'
 import {
   Select,
@@ -25,8 +27,9 @@ import {
 } from '@/components/ui/table'
 import { usePersistentPagination } from '@/hooks/use-persistent-pagination'
 import type { UserBillingFilters, UserBillingPagination } from '@/lib/api/user/billing'
-import { formatCreditAmount, formatSignedDetailedCreditAmount } from '@/lib/billing/amount-format'
+import { formatCreditAmount, formatDetailedCreditAmount } from '@/lib/billing/amount-format'
 import { createLocalDateRange } from '@/lib/billing/date-range'
+import { formatCharge, usageMetrics } from '@/lib/billing/metering'
 import { uiPreferenceKeys } from '@/lib/ui-preferences'
 
 import { useUserBillingReport } from './use-user-billing-report'
@@ -55,11 +58,34 @@ function formatNumber(value: number) {
   return new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 }).format(value)
 }
 
-function MetricTile({ label, value }: { label: string; value: string }) {
+function MetricTile({
+  label,
+  value,
+  standard,
+  debit,
+}: {
+  label: string
+  value: number | null
+  standard?: number | null
+  debit?: number | null
+}) {
+  const { t } = useTranslation()
+  const amount = (n: number | null | undefined) =>
+    n == null ? t('emptyValue.notRecorded') : formatDetailedCreditAmount(n)
   return (
-    <div className="rounded-md border px-3 py-3">
+    <div className="min-w-0 rounded-md border px-3 py-3 wrap-anywhere">
       <p className="text-muted-foreground text-xs">{label}</p>
-      <p className="mt-2 text-sm font-semibold tabular-nums">{value}</p>
+      <p className="mt-2 text-sm font-semibold tabular-nums">{amount(value)}</p>
+      {standard !== undefined && (
+        <p className="text-muted-foreground text-meta mt-1 tabular-nums">
+          {t('billingPage.metering.standard')} {amount(standard)}
+        </p>
+      )}
+      {(standard !== undefined || debit != null) && (
+        <p className="text-muted-foreground text-meta mt-1 tabular-nums">
+          {t('billingPage.metering.debited')} {amount(debit)}
+        </p>
+      )}
     </div>
   )
 }
@@ -147,6 +173,16 @@ export function UserBillingReport() {
     pageSizes,
   )
   const report = useUserBillingReport(filters, pagination)
+  const usage = report.overview && usageMetrics(report.overview)
+  const showSecondary = useSecondaryColumns()
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const rows = useVirtualTableRows({
+    scrollRef,
+    rowCount: report.charges.length,
+    estimatedRowHeight: showSecondary ? 72 : 134,
+    resetKey: JSON.stringify([filters, pagination, showSecondary]),
+  })
+  const columns = showSecondary ? 5 : 2
 
   const updateFilters = (patch: Partial<UserBillingFilters>) => {
     setFilters((current) => ({ ...current, ...patch }))
@@ -223,17 +259,57 @@ export function UserBillingReport() {
             <div className="grid gap-3 md:grid-cols-3">
               <MetricTile
                 label={t('userWorkspace.billing.metrics.currentBalance')}
-                value={formatCreditAmount(report.overview.currentBalance)}
+                value={report.overview.currentBalance}
               />
               <MetricTile
-                label={t('userWorkspace.billing.metrics.todaySpend')}
-                value={formatCreditAmount(report.overview.todaySpend)}
+                label={t(
+                  report.overview.todayUsage == null
+                    ? 'userWorkspace.billing.metrics.todaySpend'
+                    : 'billingPage.metering.today',
+                )}
+                value={report.overview.todayUsage ?? report.overview.todaySpend}
+                standard={
+                  report.overview.todayUsage == null ? undefined : report.overview.todaySpend
+                }
+                debit={report.overview.todayDebited}
               />
               <MetricTile
-                label={t('userWorkspace.billing.metrics.monthSpend')}
-                value={formatCreditAmount(report.overview.monthSpend)}
+                label={t(
+                  report.overview.monthUsage == null
+                    ? 'userWorkspace.billing.metrics.monthSpend'
+                    : 'billingPage.metering.month',
+                )}
+                value={report.overview.monthUsage ?? report.overview.monthSpend}
+                standard={
+                  report.overview.monthUsage == null ? undefined : report.overview.monthSpend
+                }
+                debit={report.overview.monthDebited}
               />
             </div>
+            {usage && (
+              <section aria-labelledby="metered-usage-title">
+                <h3 id="metered-usage-title" className="text-label">
+                  {t('billingPage.metering.range')}
+                </h3>
+                <p className="text-muted-foreground text-meta mt-1">
+                  {t('billingPage.metering.breakdownHint')}
+                </p>
+                <dl className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  {usage.map(([field, value]) => (
+                    <div key={field} className="min-w-0 border-t pt-2">
+                      <dt className="text-meta text-muted-foreground">
+                        {t(`billingPage.metering.${field}`)}
+                      </dt>
+                      <dd className="text-label mt-1 wrap-anywhere tabular-nums">
+                        {value == null
+                          ? t('emptyValue.notRecorded')
+                          : formatDetailedCreditAmount(value)}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              </section>
+            )}
             <div className="rounded-md border p-3">
               <div className="flex items-center justify-between gap-3">
                 <h3 className="text-sm font-semibold">
@@ -296,42 +372,113 @@ export function UserBillingReport() {
         ) : report.charges.length === 0 ? (
           <TableEmptyState kind="empty" title={t('userWorkspace.billing.records.empty')} />
         ) : (
-          <Table className="min-w-[820px]">
+          <Table
+            containerRef={scrollRef}
+            containerClassName="max-h-[60dvh] overflow-y-auto"
+            className={showSecondary ? 'min-w-[850px] table-fixed' : 'table-fixed'}
+          >
+            <colgroup>
+              <col className={showSecondary ? 'w-64' : undefined} />
+              {showSecondary && (
+                <>
+                  <col className="w-44" />
+                  <col className="w-36" />
+                </>
+              )}
+              <col className={showSecondary ? 'w-48' : 'w-[44%]'} />
+              {showSecondary && <col className="w-36" />}
+            </colgroup>
             <TableHeader className={tableHeaderClassName}>
               <TableRow variant="static">
-                <TableHead>{t('userWorkspace.billing.records.columns.time')}</TableHead>
-                <TableHead>{t('userWorkspace.billing.records.columns.provider')}</TableHead>
                 <TableHead>{t('userWorkspace.billing.records.columns.model')}</TableHead>
-                <TableHead>{t('userWorkspace.billing.records.columns.input')}</TableHead>
-                <TableHead>{t('userWorkspace.billing.records.columns.output')}</TableHead>
-                <TableHead>{t('userWorkspace.billing.records.columns.amount')}</TableHead>
-                <TableHead>{t('userWorkspace.billing.records.columns.balanceAfter')}</TableHead>
+                {showSecondary && (
+                  <>
+                    <TableHead>{t('userWorkspace.billing.records.columns.time')}</TableHead>
+                    <TableHead>{t('billingPage.metering.tokens')}</TableHead>
+                  </>
+                )}
+                <TableHead className="whitespace-normal">
+                  {t('billingPage.metering.value')}
+                </TableHead>
+                {showSecondary && (
+                  <TableHead className="whitespace-normal">
+                    {t('userWorkspace.billing.records.columns.balanceAfter')}
+                  </TableHead>
+                )}
               </TableRow>
             </TableHeader>
             <TableBody>
-              {report.charges.map((record) => (
-                <TableRow key={record.id} variant="resource">
-                  <TableCell>
-                    {formatDateTime(record.createdAt, t('userWorkspace.summary.notAvailable'))}
-                  </TableCell>
-                  <TableCell>
-                    {record.provider || t('userWorkspace.summary.notAvailable')}
-                  </TableCell>
-                  <TableCell className="max-w-[220px] truncate font-mono text-xs">
-                    {record.model || t('userWorkspace.summary.notAvailable')}
-                  </TableCell>
-                  <TableCell className="tabular-nums">{formatNumber(record.inputTokens)}</TableCell>
-                  <TableCell className="tabular-nums">
-                    {formatNumber(record.outputTokens)}
-                  </TableCell>
-                  <TableCell className="text-destructive font-medium tabular-nums">
-                    {formatSignedDetailedCreditAmount(-Math.abs(record.amount))}
-                  </TableCell>
-                  <TableCell className="tabular-nums">
-                    {formatCreditAmount(record.balanceAfter)}
-                  </TableCell>
-                </TableRow>
-              ))}
+              <TableSpacerRow height={rows.paddingTop} colSpan={columns} />
+              {rows.items.map(({ index }) => {
+                const record = report.charges[index]
+                const time = formatDateTime(
+                  record.createdAt,
+                  t('userWorkspace.summary.notAvailable'),
+                )
+                const charge = formatCharge(record, t)
+                const balance =
+                  record.balanceAfter == null
+                    ? t('emptyValue.notRecorded')
+                    : formatCreditAmount(record.balanceAfter)
+                const tokens = (
+                  <div className="text-meta whitespace-normal tabular-nums">
+                    <div>
+                      {t('userWorkspace.billing.records.columns.input')}{' '}
+                      {formatNumber(record.inputTokens)}
+                    </div>
+                    <div>
+                      {t('userWorkspace.billing.records.columns.output')}{' '}
+                      {formatNumber(record.outputTokens)}
+                    </div>
+                  </div>
+                )
+                return (
+                  <TableRow
+                    key={record.id}
+                    variant="resource"
+                    ref={rows.measureRow}
+                    data-index={index}
+                  >
+                    <TableCell className="wrap-anywhere whitespace-normal">
+                      <div className="text-code">
+                        {record.model || t('userWorkspace.summary.notAvailable')}
+                      </div>
+                      <div className="text-meta text-muted-foreground">
+                        {[record.provider, charge.key, charge.scope].filter(Boolean).join(' · ')}
+                      </div>
+                      {!showSecondary && (
+                        <div className="text-muted-foreground text-meta mt-1">
+                          {time}
+                          {tokens}
+                        </div>
+                      )}
+                    </TableCell>
+                    {showSecondary && (
+                      <>
+                        <TableCell className="whitespace-normal">{time}</TableCell>
+                        <TableCell>{tokens}</TableCell>
+                      </>
+                    )}
+                    <TableCell className="wrap-anywhere whitespace-normal tabular-nums">
+                      <div className="font-medium">{charge.value}</div>
+                      <div className="text-meta text-muted-foreground">
+                        {t('billingPage.metering.debited')} {charge.debit}
+                      </div>
+                      {!showSecondary && (
+                        <div className="text-meta text-muted-foreground mt-1">
+                          {t('userWorkspace.billing.records.columns.balanceAfter')} {balance}
+                        </div>
+                      )}
+                    </TableCell>
+                    {showSecondary && (
+                      <TableCell className="wrap-anywhere whitespace-normal tabular-nums">
+                        {balance}
+                      </TableCell>
+                    )}
+                  </TableRow>
+                )
+              })}
+              <TableSpacerRow height={rows.paddingBottom} colSpan={columns} />
             </TableBody>
           </Table>
         )}

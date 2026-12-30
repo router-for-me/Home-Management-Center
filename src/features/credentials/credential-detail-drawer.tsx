@@ -44,6 +44,7 @@ import { SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
+import { ProxyAssignment } from '@/features/config/proxy-assignment'
 import {
   CredentialConcurrencyDetail,
   CredentialConcurrencyEditor,
@@ -431,6 +432,29 @@ function OverviewTab({
 
   return (
     <div className="grid gap-3">
+      {resource.ownership && (
+        <>
+          <div className="text-body grid gap-1 wrap-anywhere">
+            <span className="text-label">{t(`ownership.${resource.ownership}`)}</span>
+            {resource.ownership === 'private' && (
+              <>
+                <p>
+                  {t('ownership.owner')} · {resource.username} #{resource.userId}
+                </p>
+                <p>
+                  {t('ownership.dedicated')} · {resource.apiKeyId ? '#' + resource.apiKeyId : '—'}
+                </p>
+              </>
+            )}
+          </div>
+          {typeof resource.selector.id === 'string' && (
+            <ProxyAssignment
+              target={{ kind: 'credential', id: resource.selector.id }}
+              privateCredential={resource.ownership === 'private'}
+            />
+          )}
+        </>
+      )}
       <dl className="grid gap-3 text-sm">
         {[
           ['provider', providerLabel],
@@ -446,9 +470,11 @@ function OverviewTab({
           ],
           [
             'proxyUrl',
-            resource.metadataAvailability.proxyUrl
-              ? (resource.proxyUrl ?? t('credentialsPage.status.notSet'))
-              : t('credentialsPage.status.notAvailable'),
+            resource.proxyId
+              ? resource.proxyName || resource.proxyId
+              : resource.metadataAvailability.proxyUrl
+                ? (resource.proxyUrl ?? t('credentialsPage.status.notSet'))
+                : t('credentialsPage.status.notAvailable'),
           ],
           [
             'priority',
@@ -923,6 +949,7 @@ function MetadataTab({
   const websocketsAvailable = resource.metadataAvailability.websockets
   const usingApiSupported = supportsCredentialUsingApi(resource)
   const concurrencyEditable = canEditConcurrency && concurrencyPolicy !== null
+  const isPrivate = resource.ownership === 'private'
 
   const validateDraft = (): CredentialFieldErrors => {
     const nextErrors: CredentialFieldErrors = {}
@@ -963,7 +990,7 @@ function MetadataTab({
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
 
-    const nextFieldErrors = validateDraft()
+    const nextFieldErrors = isPrivate ? {} : validateDraft()
     if (Object.keys(nextFieldErrors).length > 0) {
       setFieldErrors(nextFieldErrors)
       setLocalError(null)
@@ -1019,12 +1046,9 @@ function MetadataTab({
       const concurrencyChanged =
         concurrencyEditable &&
         (normalizedMaxInFlight !== concurrencyPolicy?.maxInFlight || modelLimitsChanged)
-      const metadataPatch = buildCredentialMetadataPatch(
-        resource,
-        form,
-        rawMetadata,
-        baselineForm.current,
-      )
+      const metadataPatch = isPrivate
+        ? {}
+        : buildCredentialMetadataPatch(resource, form, rawMetadata, baselineForm.current)
       const input: CredentialMetadataPatch = {
         ...metadataPatch,
         ...(concurrencyChanged
@@ -1069,416 +1093,437 @@ function MetadataTab({
       className="grid gap-4"
       onSubmit={(event) => void handleSubmit(event)}
     >
-      <div className={fieldClassName}>
-        <div className="flex items-center justify-between gap-2">
-          <span>{t('credentialsPage.form.proxyUrl')}</span>
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            disabled={mutating}
-            onClick={() =>
-              updateField(
-                'proxyUrl',
-                form.proxyUrl.trim().toLowerCase() === 'direct' ? '' : 'direct',
-              )
-            }
-          >
-            {form.proxyUrl.trim().toLowerCase() === 'direct'
-              ? t('credentialsPage.form.proxyInherit')
-              : t('credentialsPage.form.directProxyAction')}
-          </Button>
-        </div>
-        <Input
-          value={form.proxyUrl}
-          placeholder="socks5://user:pass@host:port/ | direct"
-          disabled={mutating}
-          className="font-mono"
-          spellCheck={false}
-          aria-invalid={Boolean(fieldErrors.proxyUrl)}
-          onChange={(event) => updateField('proxyUrl', event.target.value)}
-          onBlur={() => {
-            const val = form.proxyUrl.trim()
-            if (val && !isValidProxyUrl(val)) {
-              setFieldErrors((current) => ({
-                ...current,
-                proxyUrl: t('configPage.proxyPools.validation.urlInvalid'),
-              }))
-            }
-          }}
-        />
-        {fieldErrors.proxyUrl ? (
-          <span className="text-destructive text-xs leading-5 font-normal">
-            {fieldErrors.proxyUrl}
-          </span>
-        ) : (
-          <span className="text-muted-foreground text-xs leading-5 font-normal">
-            {t('credentialsPage.form.proxyUrlDirectHint')}
-          </span>
-        )}
-      </div>
-      <label className={fieldClassName}>
-        <span>{t('credentialsPage.form.priority')}</span>
-        <Input
-          type="number"
-          inputMode="numeric"
-          value={form.priority}
-          placeholder={t('upstreamPage.drawer.metadata.priorityPlaceholder')}
-          disabled={mutating}
-          aria-invalid={Boolean(fieldErrors.priority)}
-          onChange={(event) => updateField('priority', event.target.value)}
-          onBlur={() => {
-            if (!isValidCredentialPriorityDraft(form.priority)) {
-              setFieldErrors((current) => ({
-                ...current,
-                priority: t('credentialsPage.form.priorityInvalid'),
-              }))
-            }
-          }}
-        />
-        {fieldErrors.priority ? (
-          <span className="text-destructive text-xs leading-5 font-normal">
-            {fieldErrors.priority}
-          </span>
-        ) : (
-          <span className="text-muted-foreground text-xs leading-5 font-normal">
-            {t('upstreamPage.drawer.metadata.priorityHint')}
-          </span>
-        )}
-      </label>
-      <label className={fieldClassName}>
-        <span>{t('credentialsPage.form.weight')}</span>
-        <Input
-          type="number"
-          step={1}
-          max={MAX_CREDENTIAL_WEIGHT}
-          inputMode="numeric"
-          value={form.weight ?? ''}
-          placeholder="1"
-          disabled={mutating}
-          aria-invalid={Boolean(fieldErrors.weight)}
-          onChange={(event) => updateField('weight', event.target.value)}
-          onBlur={() => {
-            if (form.weight !== undefined && !isValidCredentialWeightDraft(form.weight)) {
-              setFieldErrors((current) => ({
-                ...current,
-                weight: t('credentialsPage.form.weightInvalid'),
-              }))
-            }
-          }}
-        />
-        {fieldErrors.weight ? (
-          <span className="text-destructive text-xs leading-5 font-normal">
-            {fieldErrors.weight}
-          </span>
-        ) : (
-          <span className="text-muted-foreground text-xs leading-5 font-normal">
-            {t('credentialsPage.form.weightHint')}
-          </span>
-        )}
-      </label>
-      <label className={fieldClassName}>
-        <span>{t('credentialsPage.form.requestRetry')}</span>
-        <Input
-          type="number"
-          min={0}
-          inputMode="numeric"
-          value={form.requestRetry}
-          placeholder={t('credentialsPage.form.requestRetryPlaceholder')}
-          disabled={mutating}
-          aria-invalid={Boolean(fieldErrors.requestRetry)}
-          onChange={(event) => updateField('requestRetry', event.target.value)}
-          onBlur={() => {
-            if (!isValidCredentialRequestRetryDraft(form.requestRetry)) {
-              setFieldErrors((current) => ({
-                ...current,
-                requestRetry: t('credentialsPage.form.requestRetryInvalid'),
-              }))
-            }
-          }}
-        />
-        {fieldErrors.requestRetry ? (
-          <span className="text-destructive text-xs leading-5 font-normal">
-            {fieldErrors.requestRetry}
-          </span>
-        ) : (
-          <span className="text-muted-foreground text-xs leading-5 font-normal">
-            {t('credentialsPage.form.requestRetryHint')}
-          </span>
-        )}
-      </label>
-      <label className={fieldClassName}>
-        <span>{t('credentialsPage.form.note')}</span>
-        <Textarea
-          className="min-h-24"
-          value={form.note}
-          disabled={mutating}
-          onChange={(event) => updateField('note', event.target.value)}
-        />
-      </label>
-
-      <label className={fieldClassName}>
-        <span>{t('credentialsPage.form.prefix')}</span>
-        <Input
-          value={form.prefix}
-          disabled={mutating}
-          onChange={(event) => updateField('prefix', event.target.value)}
-        />
-      </label>
-
-      <div className="bg-muted/35 rounded-md border px-3 py-3">
-        <div className="flex items-start justify-between gap-4">
-          <div className="min-w-0">
-            <p className="text-sm font-medium">{t('credentialsPage.form.websockets')}</p>
-            <p className="text-muted-foreground mt-1 text-xs leading-5">
-              {!websocketsSupported
-                ? t('credentialsPage.inline.websocketsUnsupported')
-                : !websocketsAvailable
-                  ? t('credentialsPage.inline.websocketsMissing')
-                  : t('credentialsPage.form.websocketsHint')}
-            </p>
-          </div>
-          {websocketsSupported && websocketsAvailable ? (
-            <Switch
-              checked={form.websockets}
-              disabled={mutating}
-              onCheckedChange={(checked) =>
-                handleFormChange((current) => ({ ...current, websockets: checked }))
-              }
-              aria-label={t('credentialsPage.form.websockets')}
-            />
+      {isPrivate ? (
+        <p className="text-muted-foreground text-body">{t('ownership.readOnly')}</p>
+      ) : (
+        <>
+          {resource.proxyId ? (
+            <p className="text-muted-foreground text-body">{t('ownership.fixed')}</p>
           ) : (
-            <span className="border-border bg-muted text-muted-foreground inline-flex shrink-0 items-center rounded-md border px-2 py-0.5 text-[11px] font-medium">
-              {websocketsSupported
-                ? t('credentialsPage.inline.websocketsUnknown')
-                : t('credentialsPage.inline.notApplicable')}
-            </span>
-          )}
-        </div>
-      </div>
-
-      {usingApiSupported ? (
-        <div className="bg-muted/35 rounded-md border px-3 py-3">
-          <div className="flex items-start justify-between gap-4">
-            <div className="min-w-0">
-              <p className="text-sm font-medium">{t('credentialsPage.form.usingApi')}</p>
-              <p className="text-muted-foreground mt-1 text-xs leading-5">
-                {t('credentialsPage.form.usingApiHint')}
-              </p>
+            <div className={fieldClassName}>
+              <div className="flex items-center justify-between gap-2">
+                <span>{t('credentialsPage.form.proxyUrl')}</span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  disabled={mutating}
+                  onClick={() =>
+                    updateField(
+                      'proxyUrl',
+                      form.proxyUrl.trim().toLowerCase() === 'direct' ? '' : 'direct',
+                    )
+                  }
+                >
+                  {form.proxyUrl.trim().toLowerCase() === 'direct'
+                    ? t('credentialsPage.form.proxyInherit')
+                    : t('credentialsPage.form.directProxyAction')}
+                </Button>
+              </div>
+              <Input
+                value={form.proxyUrl}
+                placeholder="socks5://user:pass@host:port/ | direct"
+                disabled={mutating}
+                className="font-mono"
+                spellCheck={false}
+                aria-invalid={Boolean(fieldErrors.proxyUrl)}
+                onChange={(event) => updateField('proxyUrl', event.target.value)}
+                onBlur={() => {
+                  const val = form.proxyUrl.trim()
+                  if (val && !isValidProxyUrl(val)) {
+                    setFieldErrors((current) => ({
+                      ...current,
+                      proxyUrl: t('configPage.proxyPools.validation.urlInvalid'),
+                    }))
+                  }
+                }}
+              />
+              {fieldErrors.proxyUrl ? (
+                <span className="text-destructive text-xs leading-5 font-normal">
+                  {fieldErrors.proxyUrl}
+                </span>
+              ) : (
+                <span className="text-muted-foreground text-xs leading-5 font-normal">
+                  {t('credentialsPage.form.proxyUrlDirectHint')}
+                </span>
+              )}
             </div>
-            <Switch
-              checked={Boolean(form.usingApi)}
+          )}
+          <label className={fieldClassName}>
+            <span>{t('credentialsPage.form.priority')}</span>
+            <Input
+              type="number"
+              inputMode="numeric"
+              value={form.priority}
+              placeholder={t('upstreamPage.drawer.metadata.priorityPlaceholder')}
               disabled={mutating}
-              onCheckedChange={(checked) =>
-                handleFormChange((current) => ({ ...current, usingApi: checked }))
-              }
-              aria-label={t('credentialsPage.form.usingApi')}
+              aria-invalid={Boolean(fieldErrors.priority)}
+              onChange={(event) => updateField('priority', event.target.value)}
+              onBlur={() => {
+                if (!isValidCredentialPriorityDraft(form.priority)) {
+                  setFieldErrors((current) => ({
+                    ...current,
+                    priority: t('credentialsPage.form.priorityInvalid'),
+                  }))
+                }
+              }}
             />
-          </div>
-        </div>
-      ) : null}
+            {fieldErrors.priority ? (
+              <span className="text-destructive text-xs leading-5 font-normal">
+                {fieldErrors.priority}
+              </span>
+            ) : (
+              <span className="text-muted-foreground text-xs leading-5 font-normal">
+                {t('upstreamPage.drawer.metadata.priorityHint')}
+              </span>
+            )}
+          </label>
+          <label className={fieldClassName}>
+            <span>{t('credentialsPage.form.weight')}</span>
+            <Input
+              type="number"
+              step={1}
+              max={MAX_CREDENTIAL_WEIGHT}
+              inputMode="numeric"
+              value={form.weight ?? ''}
+              placeholder="1"
+              disabled={mutating}
+              aria-invalid={Boolean(fieldErrors.weight)}
+              onChange={(event) => updateField('weight', event.target.value)}
+              onBlur={() => {
+                if (form.weight !== undefined && !isValidCredentialWeightDraft(form.weight)) {
+                  setFieldErrors((current) => ({
+                    ...current,
+                    weight: t('credentialsPage.form.weightInvalid'),
+                  }))
+                }
+              }}
+            />
+            {fieldErrors.weight ? (
+              <span className="text-destructive text-xs leading-5 font-normal">
+                {fieldErrors.weight}
+              </span>
+            ) : (
+              <span className="text-muted-foreground text-xs leading-5 font-normal">
+                {t('credentialsPage.form.weightHint')}
+              </span>
+            )}
+          </label>
+          <label className={fieldClassName}>
+            <span>{t('credentialsPage.form.requestRetry')}</span>
+            <Input
+              type="number"
+              min={0}
+              inputMode="numeric"
+              value={form.requestRetry}
+              placeholder={t('credentialsPage.form.requestRetryPlaceholder')}
+              disabled={mutating}
+              aria-invalid={Boolean(fieldErrors.requestRetry)}
+              onChange={(event) => updateField('requestRetry', event.target.value)}
+              onBlur={() => {
+                if (!isValidCredentialRequestRetryDraft(form.requestRetry)) {
+                  setFieldErrors((current) => ({
+                    ...current,
+                    requestRetry: t('credentialsPage.form.requestRetryInvalid'),
+                  }))
+                }
+              }}
+            />
+            {fieldErrors.requestRetry ? (
+              <span className="text-destructive text-xs leading-5 font-normal">
+                {fieldErrors.requestRetry}
+              </span>
+            ) : (
+              <span className="text-muted-foreground text-xs leading-5 font-normal">
+                {t('credentialsPage.form.requestRetryHint')}
+              </span>
+            )}
+          </label>
+          <label className={fieldClassName}>
+            <span>{t('credentialsPage.form.note')}</span>
+            <Textarea
+              className="min-h-24"
+              value={form.note}
+              disabled={mutating}
+              onChange={(event) => updateField('note', event.target.value)}
+            />
+          </label>
 
-      <div className="bg-muted/35 rounded-md border px-3 py-3">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="min-w-0">
-            <p className="text-sm font-medium">{t('credentialsPage.form.coolingSchedule')}</p>
-            <p className="text-muted-foreground mt-1 text-xs leading-5">
-              {t('credentialsPage.form.coolingScheduleHint')}
-            </p>
-          </div>
-          <Select
-            value={
-              form.disableCooling === null || form.disableCooling === undefined
-                ? 'inherit'
-                : form.disableCooling
-                  ? 'disabled'
-                  : 'enabled'
-            }
-            disabled={mutating}
-            onValueChange={(value) =>
-              updateField('disableCooling', value === 'inherit' ? null : value === 'disabled')
-            }
-          >
-            <SelectTrigger
-              className="sm:w-44"
-              aria-label={t('credentialsPage.form.coolingSchedule')}
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="inherit">
-                {t('credentialsPage.form.coolingModeInherit')}
-              </SelectItem>
-              <SelectItem value="enabled">
-                {t('credentialsPage.form.coolingModeEnabled')}
-              </SelectItem>
-              <SelectItem value="disabled">
-                {t('credentialsPage.form.coolingModeDisabled')}
-              </SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-      </div>
+          <label className={fieldClassName}>
+            <span>{t('credentialsPage.form.prefix')}</span>
+            <Input
+              value={form.prefix}
+              disabled={mutating}
+              onChange={(event) => updateField('prefix', event.target.value)}
+            />
+          </label>
 
-      <CredentialExcludedModelsField
-        value={form.excludedModelsText ?? ''}
-        disabled={mutating}
-        models={models}
-        modelsLoading={modelsLoading}
-        modelsLoaded={modelsLoaded}
-        modelsError={modelsError}
-        onFetchModels={onFetchModels}
-        onChange={(nextValue) => updateField('excludedModelsText', nextValue)}
-      />
-
-      <div className="grid gap-2 rounded-md border p-3">
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <p className="text-sm font-medium">{t('credentialsPage.form.headersSection')}</p>
-            <p className="text-muted-foreground mt-0.5 text-xs leading-5">
-              {t('credentialsPage.form.headersHint')}
-            </p>
-          </div>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={mutating}
-            onClick={() =>
-              updateField('headers', [...(form.headers ?? []), { key: '', value: '' }])
-            }
-          >
-            <Plus className="size-3.5" aria-hidden="true" />
-            {t('credentialsPage.form.addHeader')}
-          </Button>
-        </div>
-        {(form.headers ?? []).length > 0 ? (
-          <div className="grid gap-2">
-            {(form.headers ?? []).map((header, index) => (
-              <div key={index} className="grid gap-2 sm:grid-cols-[1fr_1fr_auto] sm:items-center">
-                <Input
-                  value={header.key}
-                  placeholder="X-Custom-Header"
-                  disabled={mutating}
-                  className="font-mono text-xs"
-                  onChange={(event) => {
-                    const next = [...(form.headers ?? [])]
-                    next[index] = { ...header, key: event.target.value }
-                    updateField('headers', next)
-                  }}
-                />
-                <Input
-                  value={header.value}
-                  placeholder="value"
-                  disabled={mutating}
-                  className="font-mono text-xs"
-                  onChange={(event) => {
-                    const next = [...(form.headers ?? [])]
-                    next[index] = { ...header, value: event.target.value }
-                    updateField('headers', next)
-                  }}
-                />
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-md"
-                  disabled={mutating}
-                  aria-label={t('credentialsPage.form.removeHeader')}
-                  onClick={() =>
-                    updateField(
-                      'headers',
-                      (form.headers ?? []).filter((_, idx) => idx !== index),
-                    )
-                  }
-                >
-                  <X className="size-4" aria-hidden="true" />
-                </Button>
+          <div className="bg-muted/35 rounded-md border px-3 py-3">
+            <div className="flex items-start justify-between gap-4">
+              <div className="min-w-0">
+                <p className="text-sm font-medium">{t('credentialsPage.form.websockets')}</p>
+                <p className="text-muted-foreground mt-1 text-xs leading-5">
+                  {!websocketsSupported
+                    ? t('credentialsPage.inline.websocketsUnsupported')
+                    : !websocketsAvailable
+                      ? t('credentialsPage.inline.websocketsMissing')
+                      : t('credentialsPage.form.websocketsHint')}
+                </p>
               </div>
-            ))}
-          </div>
-        ) : null}
-        {fieldErrors.headers ? (
-          <span className="text-destructive text-xs leading-5 font-normal">
-            {fieldErrors.headers}
-          </span>
-        ) : null}
-      </div>
-
-      <div className="grid gap-2 rounded-md border p-3">
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <p className="text-sm font-medium">{t('credentialsPage.form.customFieldsSection')}</p>
-            <p className="text-muted-foreground mt-0.5 text-xs leading-5">
-              {t('credentialsPage.form.customFieldsHint')}
-            </p>
-          </div>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={mutating}
-            onClick={() =>
-              updateField('customFields', [...(form.customFields ?? []), { path: '', value: '' }])
-            }
-          >
-            <Plus className="size-3.5" aria-hidden="true" />
-            {t('credentialsPage.form.addCustomField')}
-          </Button>
-        </div>
-        <p className="border-warning/35 bg-warning/10 text-warning-foreground dark:text-warning rounded-md border px-2.5 py-1.5 text-xs leading-5">
-          {t('credentialsPage.form.customFieldsWarning')}
-        </p>
-        {(form.customFields ?? []).length > 0 ? (
-          <div className="grid gap-2">
-            {(form.customFields ?? []).map((entry, index) => (
-              <div key={index} className="grid gap-2 sm:grid-cols-[1fr_1fr_auto] sm:items-center">
-                <Input
-                  value={entry.path}
-                  placeholder="custom.team"
+              {websocketsSupported && websocketsAvailable ? (
+                <Switch
+                  checked={form.websockets}
                   disabled={mutating}
-                  className="font-mono text-xs"
-                  onChange={(event) => {
-                    const next = [...(form.customFields ?? [])]
-                    next[index] = { ...entry, path: event.target.value }
-                    updateField('customFields', next)
-                  }}
-                />
-                <Input
-                  value={entry.value}
-                  placeholder={t('credentialsPage.form.customFieldValuePlaceholder')}
-                  disabled={mutating}
-                  className="font-mono text-xs"
-                  onChange={(event) => {
-                    const next = [...(form.customFields ?? [])]
-                    next[index] = { ...entry, value: event.target.value }
-                    updateField('customFields', next)
-                  }}
-                />
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-md"
-                  disabled={mutating}
-                  aria-label={t('credentialsPage.form.removeCustomField')}
-                  onClick={() =>
-                    updateField(
-                      'customFields',
-                      (form.customFields ?? []).filter((_, idx) => idx !== index),
-                    )
+                  onCheckedChange={(checked) =>
+                    handleFormChange((current) => ({ ...current, websockets: checked }))
                   }
-                >
-                  <X className="size-4" aria-hidden="true" />
-                </Button>
-              </div>
-            ))}
+                  aria-label={t('credentialsPage.form.websockets')}
+                />
+              ) : (
+                <span className="border-border bg-muted text-muted-foreground inline-flex shrink-0 items-center rounded-md border px-2 py-0.5 text-[11px] font-medium">
+                  {websocketsSupported
+                    ? t('credentialsPage.inline.websocketsUnknown')
+                    : t('credentialsPage.inline.notApplicable')}
+                </span>
+              )}
+            </div>
           </div>
-        ) : null}
-        {fieldErrors.customFields ? (
-          <span className="text-destructive text-xs leading-5 font-normal">
-            {fieldErrors.customFields}
-          </span>
-        ) : null}
-      </div>
+
+          {usingApiSupported ? (
+            <div className="bg-muted/35 rounded-md border px-3 py-3">
+              <div className="flex items-start justify-between gap-4">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium">{t('credentialsPage.form.usingApi')}</p>
+                  <p className="text-muted-foreground mt-1 text-xs leading-5">
+                    {t('credentialsPage.form.usingApiHint')}
+                  </p>
+                </div>
+                <Switch
+                  checked={Boolean(form.usingApi)}
+                  disabled={mutating}
+                  onCheckedChange={(checked) =>
+                    handleFormChange((current) => ({ ...current, usingApi: checked }))
+                  }
+                  aria-label={t('credentialsPage.form.usingApi')}
+                />
+              </div>
+            </div>
+          ) : null}
+
+          <div className="bg-muted/35 rounded-md border px-3 py-3">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0">
+                <p className="text-sm font-medium">{t('credentialsPage.form.coolingSchedule')}</p>
+                <p className="text-muted-foreground mt-1 text-xs leading-5">
+                  {t('credentialsPage.form.coolingScheduleHint')}
+                </p>
+              </div>
+              <Select
+                value={
+                  form.disableCooling === null || form.disableCooling === undefined
+                    ? 'inherit'
+                    : form.disableCooling
+                      ? 'disabled'
+                      : 'enabled'
+                }
+                disabled={mutating}
+                onValueChange={(value) =>
+                  updateField('disableCooling', value === 'inherit' ? null : value === 'disabled')
+                }
+              >
+                <SelectTrigger
+                  className="sm:w-44"
+                  aria-label={t('credentialsPage.form.coolingSchedule')}
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="inherit">
+                    {t('credentialsPage.form.coolingModeInherit')}
+                  </SelectItem>
+                  <SelectItem value="enabled">
+                    {t('credentialsPage.form.coolingModeEnabled')}
+                  </SelectItem>
+                  <SelectItem value="disabled">
+                    {t('credentialsPage.form.coolingModeDisabled')}
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
+          <CredentialExcludedModelsField
+            value={form.excludedModelsText ?? ''}
+            disabled={mutating}
+            models={models}
+            modelsLoading={modelsLoading}
+            modelsLoaded={modelsLoaded}
+            modelsError={modelsError}
+            onFetchModels={onFetchModels}
+            onChange={(nextValue) => updateField('excludedModelsText', nextValue)}
+          />
+
+          <div className="grid gap-2 rounded-md border p-3">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <p className="text-sm font-medium">{t('credentialsPage.form.headersSection')}</p>
+                <p className="text-muted-foreground mt-0.5 text-xs leading-5">
+                  {t('credentialsPage.form.headersHint')}
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={mutating}
+                onClick={() =>
+                  updateField('headers', [...(form.headers ?? []), { key: '', value: '' }])
+                }
+              >
+                <Plus className="size-3.5" aria-hidden="true" />
+                {t('credentialsPage.form.addHeader')}
+              </Button>
+            </div>
+            {(form.headers ?? []).length > 0 ? (
+              <div className="grid gap-2">
+                {(form.headers ?? []).map((header, index) => (
+                  <div
+                    key={index}
+                    className="grid gap-2 sm:grid-cols-[1fr_1fr_auto] sm:items-center"
+                  >
+                    <Input
+                      value={header.key}
+                      placeholder="X-Custom-Header"
+                      disabled={mutating}
+                      className="font-mono text-xs"
+                      onChange={(event) => {
+                        const next = [...(form.headers ?? [])]
+                        next[index] = { ...header, key: event.target.value }
+                        updateField('headers', next)
+                      }}
+                    />
+                    <Input
+                      value={header.value}
+                      placeholder="value"
+                      disabled={mutating}
+                      className="font-mono text-xs"
+                      onChange={(event) => {
+                        const next = [...(form.headers ?? [])]
+                        next[index] = { ...header, value: event.target.value }
+                        updateField('headers', next)
+                      }}
+                    />
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-md"
+                      disabled={mutating}
+                      aria-label={t('credentialsPage.form.removeHeader')}
+                      onClick={() =>
+                        updateField(
+                          'headers',
+                          (form.headers ?? []).filter((_, idx) => idx !== index),
+                        )
+                      }
+                    >
+                      <X className="size-4" aria-hidden="true" />
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+            {fieldErrors.headers ? (
+              <span className="text-destructive text-xs leading-5 font-normal">
+                {fieldErrors.headers}
+              </span>
+            ) : null}
+          </div>
+
+          <div className="grid gap-2 rounded-md border p-3">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <p className="text-sm font-medium">
+                  {t('credentialsPage.form.customFieldsSection')}
+                </p>
+                <p className="text-muted-foreground mt-0.5 text-xs leading-5">
+                  {t('credentialsPage.form.customFieldsHint')}
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={mutating}
+                onClick={() =>
+                  updateField('customFields', [
+                    ...(form.customFields ?? []),
+                    { path: '', value: '' },
+                  ])
+                }
+              >
+                <Plus className="size-3.5" aria-hidden="true" />
+                {t('credentialsPage.form.addCustomField')}
+              </Button>
+            </div>
+            <p className="border-warning/35 bg-warning/10 text-warning-foreground dark:text-warning rounded-md border px-2.5 py-1.5 text-xs leading-5">
+              {t('credentialsPage.form.customFieldsWarning')}
+            </p>
+            {(form.customFields ?? []).length > 0 ? (
+              <div className="grid gap-2">
+                {(form.customFields ?? []).map((entry, index) => (
+                  <div
+                    key={index}
+                    className="grid gap-2 sm:grid-cols-[1fr_1fr_auto] sm:items-center"
+                  >
+                    <Input
+                      value={entry.path}
+                      placeholder="custom.team"
+                      disabled={mutating}
+                      className="font-mono text-xs"
+                      onChange={(event) => {
+                        const next = [...(form.customFields ?? [])]
+                        next[index] = { ...entry, path: event.target.value }
+                        updateField('customFields', next)
+                      }}
+                    />
+                    <Input
+                      value={entry.value}
+                      placeholder={t('credentialsPage.form.customFieldValuePlaceholder')}
+                      disabled={mutating}
+                      className="font-mono text-xs"
+                      onChange={(event) => {
+                        const next = [...(form.customFields ?? [])]
+                        next[index] = { ...entry, value: event.target.value }
+                        updateField('customFields', next)
+                      }}
+                    />
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-md"
+                      disabled={mutating}
+                      aria-label={t('credentialsPage.form.removeCustomField')}
+                      onClick={() =>
+                        updateField(
+                          'customFields',
+                          (form.customFields ?? []).filter((_, idx) => idx !== index),
+                        )
+                      }
+                    >
+                      <X className="size-4" aria-hidden="true" />
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+            {fieldErrors.customFields ? (
+              <span className="text-destructive text-xs leading-5 font-normal">
+                {fieldErrors.customFields}
+              </span>
+            ) : null}
+          </div>
+        </>
+      )}
 
       <div className="bg-muted/35 rounded-md border px-3 py-3">
         <div className="flex items-start justify-between gap-4">
@@ -2196,7 +2241,11 @@ export function CredentialDetailDrawer({
     getCredentialInFlightId(resource),
     canEditConcurrency && tab === 'metadata',
   )
-  const rawMetadataQuery = useCredentialRawMetadata(resource, open && tab === 'metadata')
+  const isPrivate = resource.ownership === 'private'
+  const rawMetadataQuery = useCredentialRawMetadata(
+    resource,
+    open && tab === 'metadata' && !isPrivate,
+  )
 
   return (
     <>
@@ -2215,7 +2264,10 @@ export function CredentialDetailDrawer({
       <DrawerTabStrip activeTab={tab} showConcurrency={showConcurrency} onTabChange={onTabChange} />
       <DrawerScaffoldBody>
         {tab === 'overview' ? <OverviewTab resource={resource} quotaEntry={quotaEntry} /> : null}
-        {tab === 'metadata' && !resource.runtimeOnly && !rawMetadataQuery.rawMetadata ? (
+        {tab === 'metadata' &&
+        !isPrivate &&
+        !resource.runtimeOnly &&
+        !rawMetadataQuery.rawMetadata ? (
           rawMetadataQuery.errorMessage ? (
             <div className="grid gap-3" role="alert">
               <p className="text-destructive text-sm">{rawMetadataQuery.errorMessage}</p>
@@ -2244,7 +2296,7 @@ export function CredentialDetailDrawer({
             modelsLoaded={models !== null}
             modelsLoading={modelsLoading}
             modelsError={modelsError}
-            rawMetadata={rawMetadataQuery.rawMetadata}
+            rawMetadata={isPrivate ? null : rawMetadataQuery.rawMetadata}
             canEditConcurrency={canEditConcurrency}
             concurrencyPolicy={concurrencyPolicyQuery.policy}
             concurrencyPolicyPending={concurrencyPolicyQuery.isPending}
@@ -2294,7 +2346,7 @@ export function CredentialDetailDrawer({
       {tab === 'overview' ? (
         <DrawerScaffoldFooter>
           <Button variant="outline" onClick={() => onTabChange('metadata')}>
-            {t('upstreamPage.drawer.actions.editMetadata')}
+            {t(isPrivate ? 'ownership.settings' : 'upstreamPage.drawer.actions.editMetadata')}
           </Button>
           <Button onClick={() => onTabChange('quota')}>
             <CircleGauge className="size-4" aria-hidden="true" />
@@ -2307,9 +2359,15 @@ export function CredentialDetailDrawer({
           <Button variant="outline" disabled={mutating} onClick={() => onTabChange('overview')}>
             {t('common.cancel')}
           </Button>
-          <Button type="submit" form="credential-metadata-form" disabled={mutating}>
+          <Button
+            type="submit"
+            form="credential-metadata-form"
+            disabled={
+              mutating || (isPrivate && (!canEditConcurrency || !concurrencyPolicyQuery.policy))
+            }
+          >
             {mutating ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : null}
-            {t('credentialsPage.actions.save')}
+            {t(isPrivate ? 'ownership.saveLimits' : 'credentialsPage.actions.save')}
           </Button>
         </DrawerScaffoldFooter>
       ) : null}

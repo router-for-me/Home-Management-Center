@@ -17,6 +17,7 @@ import { fetchQuotaCredentialDetail } from '@/lib/api/management/quota'
 
 export function usePluginQuota(resource: CredentialResource) {
   const { session, connectedAt, capabilities, runtimeMode, connected } = useManagementSession()
+  const isPrivate = resource.ownership === 'private'
   const client = useQueryClient()
   const scope = [session.baseUrl, connectedAt]
   const provider = resource.quotaProvider || resource.provider
@@ -36,7 +37,7 @@ export function usePluginQuota(resource: CredentialResource) {
   const canSubmit = () => connected && !resource.disabled && !activity.busy(credentialId)
   const providers = useQuery({
     queryKey: ['quota-providers', ...scope],
-    enabled: connected && runtimeMode !== 'cpa',
+    enabled: connected && runtimeMode !== 'cpa' && !isPrivate,
     queryFn: ({ signal }) => fetchQuotaProviders(session, signal),
     retry: false,
     refetchOnWindowFocus: false,
@@ -44,21 +45,28 @@ export function usePluginQuota(resource: CredentialResource) {
   const matching = (providers.data ?? []).filter((p) =>
     [p.provider, ...p.supported].some((name) => name.toLowerCase() === provider.toLowerCase()),
   )
-  const plugins = [
-    ...new Set(
-      [...matching.map((p) => p.plugin), resource.quotaPluginId].filter((v): v is string => !!v),
-    ),
-  ]
+  const plugins = isPrivate
+    ? []
+    : [
+        ...new Set(
+          [...matching.map((p) => p.plugin), resource.quotaPluginId].filter(
+            (v): v is string => !!v,
+          ),
+        ),
+      ]
   const [chosen, choose] = useState<string | null>(null)
-  const plugin = chosen ?? resource.quotaPluginId ?? (plugins.length === 1 ? plugins[0] : null)
+  const plugin = isPrivate
+    ? null
+    : (chosen ?? resource.quotaPluginId ?? (plugins.length === 1 ? plugins[0] : null))
   const verifying = !!pendingCheck && plugin === pendingCheck.plugin
-  const direct = runtimeMode === 'cpa' || !!chosen || verifying
+  const direct = !isPrivate && (runtimeMode === 'cpa' || !!chosen || verifying)
   const supported =
     !!index &&
     (direct
       ? !!plugin && plugins.includes(plugin)
-      : matching.length > 0 || !!resource.supportsQuota)
+      : isPrivate || matching.length > 0 || !!resource.supportsQuota)
   const resettable =
+    !isPrivate &&
     !pendingCheck &&
     !busy &&
     supported &&

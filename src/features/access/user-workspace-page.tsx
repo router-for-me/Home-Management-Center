@@ -24,11 +24,19 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { PublicAccessShell } from '@/components/public/public-access-shell'
+import {
+  DrawerScaffoldBody,
+  DrawerScaffoldContent,
+  DrawerScaffoldFooter,
+  DrawerScaffoldForm,
+  DrawerScaffoldHeader,
+} from '@/components/shared/drawer-scaffold'
 import { TableEmptyState } from '@/components/shared/empty-state'
 import { fieldClassName } from '@/components/shared/form-layout'
 import { RowActions } from '@/components/shared/row-actions'
 import { useSecondaryColumns } from '@/components/shared/table-columns'
-import { tableHeaderClassName } from '@/components/shared/table-surface'
+import { ContainedTable, stickyTableHeaderClassName } from '@/components/shared/table-surface'
+import { TableSpacerRow, useVirtualTableRows } from '@/components/shared/virtual-table-rows'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -41,14 +49,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-} from '@/components/ui/sheet'
+import { Sheet, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
   Table,
@@ -63,9 +64,9 @@ import type { UserEmailStatus, UserPasskeyResource } from '@/lib/api/user/auth'
 import { isUserApiError } from '@/lib/api/user/client'
 import { formatCreditAmount } from '@/lib/billing/amount-format'
 import { embeddedEntryLinks } from '@/lib/embedded-entry-links'
-import { cn } from '@/lib/utils'
 import { useUserSessionStore } from '@/stores/user-session-store'
 
+import { PrivateCredentialsPanel } from './private-credentials-panel'
 import { useUserWorkspace } from './use-user-workspace'
 import { UserBillingReport } from './user-billing-report'
 import { userSecurityErrorMessage } from './user-security-errors'
@@ -95,12 +96,6 @@ function scopeLabel(resource: UserApiKeyResource, fallback: string) {
   ]
 
   return parts.length > 0 ? parts.join(', ') : fallback
-}
-
-async function copyText(value: string) {
-  if (navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(value)
-  }
 }
 
 function ApiKeyForm({
@@ -148,50 +143,55 @@ function ApiKeyForm({
       setLocalError(null)
       await onSubmit({ key: keyValue.trim() || undefined })
     } catch (error) {
-      setLocalError(error instanceof Error ? error.message : String(error))
+      setLocalError(
+        isUserApiError(error) && error.code === 'invalid_api_key_prefix'
+          ? t('keyScope.prefix')
+          : error instanceof Error
+            ? error.message
+            : String(error),
+      )
     }
   }
 
   return (
-    <form
-      id="user-api-key-form"
-      noValidate
-      className="grid gap-5 p-5"
-      onSubmit={(event) => void handleSubmit(event)}
-    >
-      <label className={fieldClassName}>
-        <span>{t('userWorkspace.keys.form.key')}</span>
-        <Input
-          value={keyValue}
-          disabled={mutating}
-          aria-invalid={Boolean(fieldError)}
-          placeholder={
-            mode.type === 'create'
-              ? t('userWorkspace.keys.form.keyCreatePlaceholder')
-              : t('userWorkspace.keys.form.keyEditPlaceholder')
-          }
-          onChange={(event) => {
-            setKeyValue(event.target.value)
-            if (fieldError) setFieldError(null)
-          }}
-          onBlur={handleBlur}
-        />
-        {fieldError ? (
-          <span className="text-destructive text-xs leading-5 font-normal">{fieldError}</span>
-        ) : (
-          <span className="text-muted-foreground text-xs leading-5">
-            {mode.type === 'create'
-              ? t('userWorkspace.keys.form.generatedHint')
-              : t('userWorkspace.keys.form.editHint')}
-          </span>
-        )}
-      </label>
-      {localError ? (
-        <div className="border-destructive/30 bg-destructive/10 text-destructive rounded-md border px-3 py-2 text-sm">
-          {localError}
-        </div>
-      ) : null}
-      <SheetFooter className="p-0">
+    <DrawerScaffoldForm id="user-api-key-form" onSubmit={(event) => void handleSubmit(event)}>
+      <DrawerScaffoldBody className="grid gap-5">
+        <label className={fieldClassName}>
+          <span>{t('userWorkspace.keys.form.key')}</span>
+          <Input
+            value={keyValue}
+            autoComplete="off"
+            spellCheck={false}
+            disabled={mutating}
+            aria-invalid={Boolean(fieldError)}
+            placeholder={
+              mode.type === 'create'
+                ? t('userWorkspace.keys.form.keyCreatePlaceholder')
+                : t('userWorkspace.keys.form.keyEditPlaceholder')
+            }
+            onChange={(event) => {
+              setKeyValue(event.target.value)
+              if (fieldError) setFieldError(null)
+            }}
+            onBlur={handleBlur}
+          />
+          {fieldError ? (
+            <span className="text-destructive text-xs leading-5 font-normal">{fieldError}</span>
+          ) : (
+            <span className="text-muted-foreground text-xs leading-5">
+              {mode.type === 'create'
+                ? t('userWorkspace.keys.form.generatedHint')
+                : t('userWorkspace.keys.form.editHint')}
+            </span>
+          )}
+        </label>
+        {localError ? (
+          <div className="border-destructive/30 bg-destructive/10 text-destructive rounded-md border px-3 py-2 text-sm">
+            {localError}
+          </div>
+        ) : null}
+      </DrawerScaffoldBody>
+      <DrawerScaffoldFooter>
         <Button type="button" variant="outline" disabled={mutating} onClick={onCancel}>
           {t('common.cancel')}
         </Button>
@@ -201,8 +201,8 @@ function ApiKeyForm({
             ? t('userWorkspace.keys.actions.create')
             : t('userWorkspace.keys.actions.save')}
         </Button>
-      </SheetFooter>
-    </form>
+      </DrawerScaffoldFooter>
+    </DrawerScaffoldForm>
   )
 }
 
@@ -229,6 +229,9 @@ function ApiKeysTable({
    * renders.
    */
   const showSecondary = useSecondaryColumns()
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const rows = useVirtualTableRows({ scrollRef, rowCount: keys.length, estimatedRowHeight: 58 })
+  const colSpan = showSecondary ? 4 : 2
 
   if (loading) {
     return (
@@ -251,67 +254,87 @@ function ApiKeysTable({
   }
 
   return (
-    <Table className={cn(!showSecondary && 'table-fixed', 'sm:min-w-[760px]')}>
-      <TableHeader className={tableHeaderClassName}>
+    <ContainedTable
+      containerRef={scrollRef}
+      className="table-fixed sm:min-w-[932px]"
+      aria-rowcount={keys.length + 1}
+    >
+      <TableHeader className={stickyTableHeaderClassName}>
         <TableRow variant="static">
           <TableHead>{t('userWorkspace.keys.table.key')}</TableHead>
           {showSecondary ? (
             <>
-              <TableHead>{t('userWorkspace.keys.table.scope')}</TableHead>
-              <TableHead>{t('userWorkspace.keys.table.updatedAt')}</TableHead>
+              <TableHead className="w-40">{t('userWorkspace.keys.table.scope')}</TableHead>
+              <TableHead className="w-56">{t('userWorkspace.keys.table.updatedAt')}</TableHead>
             </>
           ) : null}
-          <TableHead className="table-action-column-3 text-right">
-            {t('userWorkspace.keys.table.actions')}
+          <TableHead className="table-sticky-action-head table-action-column-3 text-right">
+            <span className={showSecondary ? undefined : 'sr-only'}>
+              {t('userWorkspace.keys.table.actions')}
+            </span>
           </TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
-        {keys.map((resource) => (
-          <TableRow key={resource.id ?? resource.key} variant="resource">
-            <TableCell>
-              <span className="font-mono text-xs">{resource.maskedKey}</span>
-            </TableCell>
-            {showSecondary ? (
-              <>
-                <TableCell className="text-muted-foreground max-w-[220px] truncate">
-                  {scopeLabel(resource, t('userWorkspace.keys.unrestricted'))}
-                </TableCell>
-                <TableCell className="text-muted-foreground">
-                  {formatOptionalTime(resource.updatedAt, t('userWorkspace.summary.notAvailable'))}
-                </TableCell>
-              </>
-            ) : null}
-            <TableCell className="table-action-column-3 text-right">
-              <RowActions
-                menuLabel={resource.maskedKey}
-                actions={[
-                  {
-                    id: 'copy',
-                    label: t('userWorkspace.keys.actions.copy'),
-                    icon: Copy,
-                    onSelect: () => onCopy(resource),
-                  },
-                  {
-                    id: 'edit',
-                    label: t('userWorkspace.keys.actions.edit'),
-                    icon: Edit3,
-                    onSelect: () => onEdit(resource),
-                  },
-                  {
-                    id: 'delete',
-                    label: t('userWorkspace.keys.actions.delete'),
-                    icon: Trash2,
-                    tone: 'destructive',
-                    onSelect: () => onDelete(resource),
-                  },
-                ]}
-              />
-            </TableCell>
-          </TableRow>
-        ))}
+        <TableSpacerRow height={rows.paddingTop} colSpan={colSpan} />
+        {rows.items.map(({ index }) => {
+          const resource = keys[index]
+          return (
+            <TableRow
+              key={resource.id ?? index}
+              variant="resource"
+              data-index={index}
+              aria-rowindex={index + 2}
+              ref={rows.measureRow}
+            >
+              <TableCell>
+                <span className="font-mono text-xs">{resource.maskedKey}</span>
+              </TableCell>
+              {showSecondary ? (
+                <>
+                  <TableCell className="text-muted-foreground max-w-[220px] truncate">
+                    {scopeLabel(resource, t('userWorkspace.keys.unrestricted'))}
+                  </TableCell>
+                  <TableCell className="text-muted-foreground">
+                    {formatOptionalTime(
+                      resource.updatedAt,
+                      t('userWorkspace.summary.notAvailable'),
+                    )}
+                  </TableCell>
+                </>
+              ) : null}
+              <TableCell className="table-sticky-action-cell table-action-column-3 text-right">
+                <RowActions
+                  menuLabel={resource.maskedKey}
+                  actions={[
+                    {
+                      id: 'copy',
+                      label: t('userWorkspace.keys.actions.copy'),
+                      icon: Copy,
+                      onSelect: () => onCopy(resource),
+                    },
+                    {
+                      id: 'edit',
+                      label: t('userWorkspace.keys.actions.edit'),
+                      icon: Edit3,
+                      onSelect: () => onEdit(resource),
+                    },
+                    {
+                      id: 'delete',
+                      label: t('userWorkspace.keys.actions.delete'),
+                      icon: Trash2,
+                      tone: 'destructive',
+                      onSelect: () => onDelete(resource),
+                    },
+                  ]}
+                />
+              </TableCell>
+            </TableRow>
+          )
+        })}
+        <TableSpacerRow height={rows.paddingBottom} colSpan={colSpan} />
       </TableBody>
-    </Table>
+    </ContainedTable>
   )
 }
 
@@ -1083,6 +1106,7 @@ function SecurityPanel({
 export function UserWorkspacePage() {
   const { t } = useTranslation()
   const navigate = useNavigate()
+  const version = useUserSessionStore((state) => state.sessionVersion)
   const status = useUserSessionStore((state) => state.status)
   const expiresAt = useUserSessionStore((state) => state.expiresAt)
   const logout = useUserSessionStore((state) => state.logout)
@@ -1098,8 +1122,24 @@ export function UserWorkspacePage() {
   }
 
   const handleCopy = async (resource: UserApiKeyResource) => {
-    await copyText(resource.key)
-    toast.success(t('userWorkspace.toast.copied'))
+    try {
+      await navigator.clipboard.writeText(resource.key)
+      toast.success(t('userWorkspace.toast.copied'))
+    } catch {
+      toast.error(t('pool.copyFailed'))
+    }
+  }
+
+  const handleDeleteKey = async () => {
+    if (!pendingDelete) return
+    try {
+      await workbench.deleteApiKey(pendingDelete)
+      toast.success(t('userWorkspace.toast.keyDeleted'))
+    } catch {
+      toast.error(t('privateErrors.generic'))
+    } finally {
+      setPendingDelete(null)
+    }
   }
 
   const closeSheet = () => setSheetMode(null)
@@ -1145,7 +1185,11 @@ export function UserWorkspacePage() {
                   </span>
                   <h1 className="mt-5 text-xl font-semibold">{t('userWorkspace.title')}</h1>
                   <p className="text-muted-foreground mt-2 max-w-[68ch] text-sm leading-6">
-                    {t('userWorkspace.description')}
+                    {t(
+                      workbench.userCapabilities?.oauthProviders
+                        ? 'privateCredentials.workspace'
+                        : 'userWorkspace.description',
+                    )}
                   </p>
                 </div>
                 <div className="flex shrink-0 flex-wrap gap-2">
@@ -1184,6 +1228,28 @@ export function UserWorkspacePage() {
               </div>
             </div>
 
+            {workbench.userCapabilities?.oauthProviders ? (
+              <PrivateCredentialsPanel
+                key={version}
+                providers={workbench.userCapabilities.oauthProviders}
+              />
+            ) : workbench.userCapabilitiesLoading ? (
+              <Skeleton className="h-28" />
+            ) : workbench.userCapabilitiesError ? (
+              <TableEmptyState
+                kind="error"
+                title={t('privateCredentials.capabilityError')}
+                action={
+                  <Button
+                    variant="outline"
+                    onClick={() => void workbench.refreshUserCapabilities()}
+                  >
+                    {t('credentialsPage.error.retry')}
+                  </Button>
+                }
+              />
+            ) : null}
+
             <UserBillingReport />
 
             <div className="bg-card overflow-hidden rounded-lg border shadow-sm">
@@ -1193,9 +1259,19 @@ export function UserWorkspacePage() {
                     <KeyRound className="size-4" aria-hidden="true" />
                   </span>
                   <div className="min-w-0">
-                    <h2 className="text-sm font-semibold">{t('userWorkspace.keys.title')}</h2>
+                    <h2 className="text-sm font-semibold">
+                      {t(
+                        workbench.userCapabilities?.oauthProviders
+                          ? 'keyScope.public'
+                          : 'userWorkspace.keys.title',
+                      )}
+                    </h2>
                     <p className="text-muted-foreground mt-1 text-sm leading-6">
-                      {t('userWorkspace.keys.description')}
+                      {t(
+                        workbench.userCapabilities?.oauthProviders
+                          ? 'privateKeys.public'
+                          : 'userWorkspace.keys.description',
+                      )}
                     </p>
                   </div>
                 </div>
@@ -1268,10 +1344,10 @@ export function UserWorkspacePage() {
         )}
 
         <Sheet open={Boolean(sheetMode)} onOpenChange={(open) => !open && closeSheet()}>
-          <SheetContent className="w-full overflow-y-auto p-0 sm:max-w-xl">
+          <DrawerScaffoldContent closeLabel={t('close')} className="sm:max-w-xl">
             {sheetMode ? (
               <>
-                <SheetHeader className="border-b p-5">
+                <DrawerScaffoldHeader>
                   <SheetTitle>
                     {sheetMode.type === 'create'
                       ? t('userWorkspace.keys.sheet.createTitle')
@@ -1282,7 +1358,7 @@ export function UserWorkspacePage() {
                       ? t('userWorkspace.keys.sheet.createDescription')
                       : t('userWorkspace.keys.sheet.editDescription')}
                   </SheetDescription>
-                </SheetHeader>
+                </DrawerScaffoldHeader>
                 <ApiKeyForm
                   mode={sheetMode}
                   mutating={workbench.apiKeysMutating}
@@ -1300,7 +1376,7 @@ export function UserWorkspacePage() {
                 />
               </>
             ) : null}
-          </SheetContent>
+          </DrawerScaffoldContent>
         </Sheet>
 
         <AlertDialog
@@ -1325,12 +1401,7 @@ export function UserWorkspacePage() {
                 disabled={workbench.apiKeysMutating}
                 onClick={(event) => {
                   event.preventDefault()
-                  if (!pendingDelete) return
-
-                  void workbench.deleteApiKey(pendingDelete).then(() => {
-                    toast.success(t('userWorkspace.toast.keyDeleted'))
-                    setPendingDelete(null)
-                  })
+                  void handleDeleteKey()
                 }}
               >
                 {workbench.apiKeysMutating ? (

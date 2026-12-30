@@ -200,6 +200,7 @@ export type ProviderRequestIssue = {
 }
 
 export type ProviderResource = {
+  credentialIds?: string[]
   id: string
   providerId: ProviderId
   index: number
@@ -563,15 +564,16 @@ function normalizeNativeKeyResource(
 
   // Older Home versions return only the credential ID, which /requests/api-call
   // also accepts. Explicit auth indexes from Home and CPA take precedence.
+  const credentialId = readString(key, 'id')
   const authIndex =
-    readAuthIndex(key) ?? readAuthIndex(group) ?? readString(key, 'id') ?? readString(key, 'uuid')
+    readAuthIndex(key) ?? readAuthIndex(group) ?? credentialId ?? readString(key, 'uuid')
   const name = readString(record, 'name')
-  const id =
-    readString(key, 'id') ?? readString(key, 'uuid') ?? authIndex ?? `${descriptor.id}-${index + 1}`
+  const id = credentialId ?? readString(key, 'uuid') ?? authIndex ?? `${descriptor.id}-${index + 1}`
   const exclusions = readProviderKeyExclusions(group, key)
 
   return {
     id: `${descriptor.id}:${id}`,
+    credentialIds: credentialId ? [credentialId] : [],
     providerId: descriptor.id,
     index,
     identifier: name ?? authIndex ?? id,
@@ -628,6 +630,8 @@ function normalizeCompatibilityResource(
 
   return {
     id: `${descriptor.id}:${id}`,
+    // A keyless compatibility group is itself the credential.
+    credentialIds: (keys.length ? keys : [record]).flatMap((key) => readString(key, 'id') ?? []),
     providerId: descriptor.id,
     index,
     identifier: name ?? authIndex ?? id,

@@ -34,7 +34,7 @@ const ELEMENTS = { '<col': 'col', '<TableHead': 'head', '<TableCell': 'cell' } a
 type Counts = { col: number; head: number; cell: number }
 
 /**
- * Counts the columns a file renders in each mode by walking `{flag ? A : B}` and
+ * Counts columns by walking `{flag ? A : B}` and `{flag && A}` and
  * attributing elements in the A branch to the wide layout and the B branch to the
  * compact one. Cells carrying `colSpan` are skipped: an empty-state row that spans
  * the table is not a column.
@@ -42,15 +42,15 @@ type Counts = { col: number; head: number; cell: number }
 function countColumns(src: string, flags: string[]) {
   const wide: Counts = { col: 0, head: 0, cell: 0 }
   const compact: Counts = { col: 0, head: 0, cell: 0 }
-  const stack: Array<{ branch: 'A' | 'B'; openedAt: number }> = []
-  const flagRe = new RegExp(`^\\{(?:${flags.join('|')})\\s*\\?`)
+  const stack: Array<{ branch: 'A' | 'B' | 'and'; openedAt: number }> = []
+  const flagRe = new RegExp(`^\\{(?:${flags.join('|')})\\s*(\\?|&&)`)
   let brace = 0
 
   for (let i = 0; i < src.length; ) {
     const rest = src.slice(i)
     const flagMatch = flagRe.exec(rest)
     if (flagMatch) {
-      stack.push({ branch: 'A', openedAt: brace })
+      stack.push({ branch: flagMatch[1] === '&&' ? 'and' : 'A', openedAt: brace })
       brace += 1
       i += flagMatch[0].length
       continue
@@ -85,7 +85,7 @@ function countColumns(src: string, flags: string[]) {
         if (stack.length === 0) {
           wide[kind] += 1
           compact[kind] += 1
-        } else if (stack.every((entry) => entry.branch === 'A')) {
+        } else if (stack.every((entry) => entry.branch !== 'B')) {
           wide[kind] += 1
         } else {
           compact[kind] += 1
@@ -130,7 +130,7 @@ describe('compact table columns', () => {
   })
 
   for (const { path, src } of withHiddenColumns) {
-    if (RUNTIME_COLUMN_FILES.some((suffix) => path.endsWith(suffix))) continue
+    if (RUNTIME_COLUMN_FILES.some((suffix) => path.replaceAll('\\', '/').endsWith(suffix))) continue
     const flags = [
       ...new Set(
         [...src.matchAll(/const (showSecondary\w*) = useSecondaryColumns/g)].map(

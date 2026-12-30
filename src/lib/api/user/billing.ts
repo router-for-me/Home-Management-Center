@@ -12,9 +12,13 @@ type UserBillingRankItem = {
 }
 
 type UserBillingOverview = {
-  currentBalance: number
-  todaySpend: number
-  monthSpend: number
+  currentBalance: number | null
+  totalUsageAmount: number | null
+  privateUsageAmount: number | null
+  publicUsageAmount: number | null
+  debitedAmount: number | null
+  todaySpend: number | null
+  monthSpend: number | null
   topModels: UserBillingRankItem[]
 }
 
@@ -25,8 +29,11 @@ type UserBillingChargeRecord = {
   model: string
   inputTokens: number
   outputTokens: number
-  amount: number
-  balanceAfter: number
+  amount: number | null
+  debitedAmount: number | null
+  billingScope: string | null
+  keyType: string | null
+  balanceAfter: number | null
   raw: unknown
 }
 
@@ -113,10 +120,18 @@ function normalizeOverview(value: unknown): UserBillingOverview {
   const overview = isRecord(record.overview) ? record.overview : record
 
   return {
-    currentBalance:
-      readNumber(overview, ['current_balance', 'currentBalance', 'balance', 'credits']) ?? 0,
-    todaySpend: readNumber(overview, ['today_spend', 'todaySpend', 'today_charge']) ?? 0,
-    monthSpend: readNumber(overview, ['month_spend', 'monthSpend', 'monthly_charge']) ?? 0,
+    currentBalance: readNumber(overview, [
+      'current_balance',
+      'currentBalance',
+      'balance',
+      'credits',
+    ]),
+    totalUsageAmount: readNumber(overview, ['total_usage_amount']),
+    privateUsageAmount: readNumber(overview, ['private_usage_amount']),
+    publicUsageAmount: readNumber(overview, ['public_usage_amount']),
+    debitedAmount: readNumber(overview, ['debited_amount']),
+    todaySpend: readNumber(overview, ['today_spend', 'todaySpend', 'today_charge']),
+    monthSpend: readNumber(overview, ['month_spend', 'monthSpend', 'monthly_charge']),
     topModels: readArrayRecords(overview.top_models ?? overview.topModels, []).map(
       normalizeRankItem,
     ),
@@ -134,8 +149,11 @@ function normalizeChargeRecord(value: unknown, index: number): UserBillingCharge
     model: readString(record, ['model', 'model_id', 'modelId']) ?? '',
     inputTokens: readNumber(record, ['input_tokens', 'inputTokens']) ?? 0,
     outputTokens: readNumber(record, ['output_tokens', 'outputTokens']) ?? 0,
-    amount: readNumber(record, ['amount', 'charge_amount', 'chargeAmount']) ?? 0,
-    balanceAfter: readNumber(record, ['balance_after', 'balanceAfter']) ?? 0,
+    amount: readNumber(record, ['amount', 'charge_amount', 'chargeAmount']),
+    debitedAmount: readNumber(record, ['debited_amount']),
+    billingScope: readString(record, ['billing_scope']),
+    keyType: readString(record, ['key_type']),
+    balanceAfter: readNumber(record, ['balance_after', 'balanceAfter']),
     raw: value,
   }
 }

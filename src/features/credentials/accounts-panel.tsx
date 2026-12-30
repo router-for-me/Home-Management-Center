@@ -30,6 +30,7 @@ import {
   TableSurfaceHeader,
   stickyTableHeaderClassName,
 } from '@/components/shared/table-surface'
+import { TableSpacerRow, useVirtualTableRows } from '@/components/shared/virtual-table-rows'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -40,7 +41,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { controlSizeClassNames } from '@/components/ui/control-size'
 import { Input } from '@/components/ui/input'
@@ -108,6 +109,7 @@ import { upstreamQuotaListLimit } from '@/features/upstream/use-upstream-quota'
 import { toManagementApiError } from '@/lib/api/management/client'
 import { type RefreshTarget, refreshSelector } from '@/lib/api/management/credential-actions'
 import {
+  type CredentialFilters,
   type CredentialInFlightSummary,
   type CredentialMetadataPatch,
   type CredentialResource,
@@ -134,6 +136,7 @@ import { useCredentialOAuth } from './use-credential-oauth'
 
 type PendingCredentialConfirmation =
   | { type: 'delete'; resource: CredentialResource }
+  | { type: 'download'; resource: CredentialResource }
   | { type: 'bulkDelete'; resources: CredentialResource[] }
 
 const MAX_CONCURRENT_CREDENTIAL_UPLOADS = 3
@@ -249,6 +252,8 @@ function CredentialQuickFilter({
 
 export function AccountsToolbar({
   resources,
+  scope,
+  onScopeChange,
   search,
   statusFilter,
   providerFilter,
@@ -264,6 +269,8 @@ export function AccountsToolbar({
   onClearFilters,
 }: {
   resources: CredentialResource[]
+  scope?: CredentialFilters
+  onScopeChange?: (scope: CredentialFilters) => void
   search: string
   statusFilter: CredentialStatusFilter
   providerFilter: string
@@ -290,7 +297,20 @@ export function AccountsToolbar({
     }))
     .sort((left, right) => providerCollator.compare(left.label, right.label))
   const statusFilters: CredentialStatusFilter[] = ['all', 'active', 'disabled', 'unavailable']
+  if (scope) statusFilters.push('pending', 'refreshing', 'error', 'unknown')
+  const owners = new Map(
+    resources.flatMap((r) => (r.userId ? [[r.userId, r.username] as const] : [])),
+  )
+  const exits = new Map(
+    resources.flatMap((r) =>
+      r.effectiveProxyId ? [[r.effectiveProxyId, r.proxyName] as const] : [],
+    ),
+  )
+  // Keep a now-empty filter visible after the last matching row moves or is deleted.
+  if (scope?.userId && !owners.has(scope.userId)) owners.set(scope.userId, null)
+  if (scope?.proxyId && !exits.has(scope.proxyId)) exits.set(scope.proxyId, null)
   const hasActiveFilters = hasCredentialFilters({
+    scope,
     search,
     statusFilter,
     providerFilter,
@@ -335,7 +355,11 @@ export function AccountsToolbar({
           <SelectContent>
             {statusFilters.map((filter) => (
               <SelectItem key={filter} value={filter}>
-                {t(`credentialsPage.statusFilters.${filter}`)}
+                {t(
+                  ['pending', 'refreshing', 'error', 'unknown'].includes(filter)
+                    ? `privateStatus.${filter}`
+                    : `credentialsPage.statusFilters.${filter}`,
+                )}
               </SelectItem>
             ))}
           </SelectContent>
@@ -359,6 +383,75 @@ export function AccountsToolbar({
           </SelectContent>
         </Select>
 
+        {scope && onScopeChange && (
+          <>
+            <Select
+              value={scope.ownership ?? 'all'}
+              onValueChange={(value) =>
+                onScopeChange({
+                  ...scope,
+                  ownership: value === 'private' || value === 'public' ? value : undefined,
+                  userId: value === 'public' ? undefined : scope.userId,
+                })
+              }
+            >
+              <SelectTrigger size="xl" className="w-full sm:w-40" aria-label={t('ownership.kind')}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {['all', 'public', 'private'].map((value) => (
+                  <SelectItem key={value} value={value}>
+                    {t(`ownership.${value}`)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select
+              value={String(scope.userId ?? 'all')}
+              onValueChange={(value) =>
+                onScopeChange({
+                  ...scope,
+                  userId: value === 'all' ? undefined : Number(value),
+                  ownership: value === 'all' ? scope.ownership : 'private',
+                })
+              }
+            >
+              <SelectTrigger size="xl" className="w-full sm:w-48" aria-label={t('ownership.owner')}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">{t('ownership.allUsers')}</SelectItem>
+                {Array.from(owners, ([id, name]) => (
+                  <SelectItem key={id} value={String(id)}>
+                    {name} #{id}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select
+              value={scope.proxyId ?? 'all'}
+              onValueChange={(value) =>
+                onScopeChange({ ...scope, proxyId: value === 'all' ? undefined : value })
+              }
+            >
+              <SelectTrigger
+                size="xl"
+                className="w-full sm:w-48"
+                aria-label={t('assignment.proxy')}
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">{t('assignment.all')}</SelectItem>
+                {Array.from(exits, ([id, name]) => (
+                  <SelectItem key={id} value={id}>
+                    {name ? name + ' · ' + id : id}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </>
+        )}
         {quotaAvailable ? (
           <CredentialQuickFilter
             checked={attentionOnly}
@@ -471,6 +564,14 @@ function CredentialList({
     resources.length > 0 && resources.every((resource) => selectedResourceIds.has(resource.id))
   const partiallySelected =
     !allSelected && resources.some((resource) => selectedResourceIds.has(resource.id))
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const rows = useVirtualTableRows({
+    rowCount: resources.length,
+    scrollRef,
+    estimatedRowHeight: 86,
+    resetKey: resources[0]?.id,
+  })
+  const colSpan = showSecondary ? 10 : 3
 
   if (resources.length === 0) {
     const filtered = emptyState === 'filtered-empty'
@@ -500,7 +601,8 @@ function CredentialList({
   return (
     <TooltipProvider delayDuration={120}>
       <ContainedTable
-        containerClassName="credential-quota-table rounded-md border"
+        containerRef={scrollRef}
+        containerClassName="credential-quota-table rounded-md border max-sm:-mx-4 max-sm:w-auto max-sm:rounded-none max-sm:border-x-0"
         className="table-fixed sm:min-w-[1480px]"
       >
         {/*
@@ -510,15 +612,14 @@ function CredentialList({
         so the two do not split the remainder between them.
       */}
         <colgroup>
-          <col className="w-[44px]" />
-          <col className={showSecondary ? 'w-[240px]' : undefined} />
+          <col className={showSecondary ? 'w-[284px]' : undefined} />
           {showSecondary ? (
             <>
               <col className="w-[144px]" />
               <col className="w-24" />
             </>
           ) : (
-            <col className="w-24" />
+            <col className="w-16" />
           )}
           {showSecondary ? (
             <>
@@ -534,23 +635,25 @@ function CredentialList({
         </colgroup>
         <TableHeader className={stickyTableHeaderClassName}>
           <TableRow variant="static">
-            <TableHead>
-              <Checkbox
-                checked={partiallySelected ? 'indeterminate' : allSelected}
-                aria-label={t('credentialsPage.bulk.selectAll')}
-                disabled={mutating}
-                onCheckedChange={onToggleAll}
-              />
-            </TableHead>
             <TableHead className="whitespace-normal">
-              {t('credentialsPage.list.credential')}
+              <div className="flex min-w-0 items-center gap-3">
+                <Checkbox
+                  checked={partiallySelected ? 'indeterminate' : allSelected}
+                  aria-label={t('credentialsPage.bulk.selectAll')}
+                  disabled={mutating}
+                  onCheckedChange={onToggleAll}
+                />
+                {t('credentialsPage.list.credential')}
+              </div>
             </TableHead>
             {showSecondary ? (
               <TableHead className="whitespace-normal">
                 {t('credentialsPage.list.provider')}
               </TableHead>
             ) : null}
-            <TableHead>{t('credentialsPage.list.enabled')}</TableHead>
+            <TableHead className="max-sm:px-1 max-sm:whitespace-normal">
+              {t('credentialsPage.list.enabled')}
+            </TableHead>
             {showSecondary ? (
               <>
                 <TableHead>{t('credentialsPage.list.quota')}</TableHead>
@@ -582,7 +685,9 @@ function CredentialList({
           </TableRow>
         </TableHeader>
         <TableBody>
-          {resources.map((resource) => {
+          <TableSpacerRow colSpan={colSpan} height={rows.paddingTop} />
+          {rows.items.map((row) => {
+            const resource = resources[row.index]
             const displayName = getCredentialDisplayName(resource)
             const providerLabel = getCredentialProviderLabel(t, resource.provider)
             const refreshTarget = refreshSelector(resource, standalone)
@@ -597,23 +702,23 @@ function CredentialList({
             return (
               <TableRow
                 key={resource.id}
+                ref={rows.measureRow}
+                data-index={row.index}
                 className={cn('group', resource.id === selectedResourceId ? 'bg-primary/8' : null)}
                 variant="resource"
               >
                 <TableCell>
-                  <Checkbox
-                    checked={selectedResourceIds.has(resource.id)}
-                    aria-label={t('credentialsPage.bulk.selectOne', {
-                      name: displayName,
-                    })}
-                    disabled={mutating}
-                    onCheckedChange={() => onToggleSelection(resource)}
-                    onClick={(event) => event.stopPropagation()}
-                  />
-                </TableCell>
-                <TableCell>
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    <span className="bg-primary/10 text-primary flex size-8 shrink-0 items-center justify-center rounded-md">
+                  <div className="flex min-w-0 items-center gap-2.5 pr-2">
+                    <Checkbox
+                      checked={selectedResourceIds.has(resource.id)}
+                      aria-label={t('credentialsPage.bulk.selectOne', {
+                        name: displayName,
+                      })}
+                      disabled={mutating}
+                      onCheckedChange={() => onToggleSelection(resource)}
+                      onClick={(event) => event.stopPropagation()}
+                    />
+                    <span className="bg-primary/10 text-primary hidden size-8 shrink-0 items-center justify-center rounded-md sm:flex">
                       <FileJson className="size-4" aria-hidden="true" />
                     </span>
                     <div className="min-w-0 flex-1">
@@ -629,6 +734,22 @@ function CredentialList({
                         overflowClassName="cursor-pointer"
                         tooltipClassName={credentialCellTooltipClassName}
                       />
+                      {resource.ownership && (
+                        <OverflowTooltipText
+                          value={[
+                            t(`ownership.${resource.ownership}`),
+                            resource.username ?? (resource.userId ? '#' + resource.userId : null),
+                            resource.proxyName ||
+                              resource.effectiveProxyId ||
+                              (resource.ownership === 'private' ? t('assignment.unbound') : null),
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                          className="text-muted-foreground text-meta mt-0.5"
+                          overflowClassName="cursor-pointer"
+                          tooltipClassName={credentialCellTooltipClassName}
+                        />
+                      )}
                       {resource.note ? (
                         <OverflowTooltipText
                           value={resource.note}
@@ -652,7 +773,7 @@ function CredentialList({
                     </div>
                   </TableCell>
                 ) : null}
-                <TableCell>
+                <TableCell className="max-sm:px-1">
                   <CredentialEnabledCell
                     resource={resource}
                     mutating={mutating}
@@ -692,12 +813,16 @@ function CredentialList({
                     <TableCell>
                       <WebsocketsCell
                         resource={resource}
-                        mutating={mutating}
+                        mutating={mutating || resource.ownership === 'private'}
                         onSave={onSaveInline}
                       />
                     </TableCell>
                     <TableCell>
-                      <CoolingCell resource={resource} mutating={mutating} onSave={onSaveInline} />
+                      <CoolingCell
+                        resource={resource}
+                        mutating={mutating || resource.ownership === 'private'}
+                        onSave={onSaveInline}
+                      />
                     </TableCell>
                     <TableCell>
                       {resource.priority === null ? (
@@ -782,6 +907,7 @@ function CredentialList({
               </TableRow>
             )
           })}
+          <TableSpacerRow colSpan={colSpan} height={rows.paddingBottom} />
         </TableBody>
       </ContainedTable>
     </TooltipProvider>
@@ -828,10 +954,15 @@ export function AccountsPanel({
   const { t } = useTranslation()
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const detailTriggerRef = useRef<HTMLElement | null>(null)
-  const workbench = useCredentialWorkbench()
   const [refreshOpen, setRefreshOpen] = useState(false)
   const [statusFilter, setStatusFilter] = useState<CredentialStatusFilter>('all')
   const [providerFilter, setProviderFilter] = useState('all')
+  const [scope, setScope] = useState<CredentialFilters>({})
+  const workbench = useCredentialWorkbench({
+    ...scope,
+    provider: providerFilter === 'all' ? undefined : providerFilter,
+    status: statusFilter === 'all' || statusFilter === 'unavailable' ? undefined : statusFilter,
+  })
   const [search, setSearch] = useState(initialSearch)
   const [selectedResourceId, setSelectedResourceId] = useState<string | null>(null)
   const [selectedResourceIds, setSelectedResourceIds] = useState<Set<string>>(() => new Set())
@@ -850,10 +981,16 @@ export function AccountsPanel({
     setRefreshOpen(false)
     setDetailSheetOpen(false)
     setSelectedResourceId(null)
+    setScope({})
+    setStatusFilter('all')
+    setProviderFilter('all')
+    setSelectedResourceIds(new Set())
+    setConfirmation(null)
   }, [workbench.connection])
 
   const resolvedQuotaMap = quotaMap ?? EMPTY_QUOTA_MAP
   const resources = workbench.snapshot?.resources ?? EMPTY_CREDENTIAL_RESOURCES
+  const scopedResources = workbench.scopedResources ?? EMPTY_CREDENTIAL_RESOURCES
   const inFlightByCredentialId = useMemo(() => {
     const observed = new Map(
       (workbench.inFlightSnapshot?.items ?? []).map((item) => [item.credentialId, item]),
@@ -882,7 +1019,8 @@ export function AccountsPanel({
     )
     .join(' · ')
   const filteredResources = useMemo(() => {
-    return filterCredentialResources(resources, resolvedQuotaMap, {
+    return filterCredentialResources(scopedResources, resolvedQuotaMap, {
+      scope,
       search,
       statusFilter,
       providerFilter,
@@ -895,12 +1033,14 @@ export function AccountsPanel({
     providerFilter,
     quotaAvailable,
     resolvedQuotaMap,
-    resources,
+    scopedResources,
+    scope,
     search,
     statusFilter,
     websocketOnly,
   ])
   const hasActiveFilters = hasCredentialFilters({
+    scope,
     search,
     statusFilter,
     providerFilter,
@@ -909,14 +1049,16 @@ export function AccountsPanel({
     websocketOnly,
   })
   const selectedResource =
-    filteredResources.find((resource) => resource.id === selectedResourceId) ??
-    resources.find((resource) => resource.id === selectedResourceId) ??
-    null
+    scopedResources.find((resource) => resource.id === selectedResourceId) ?? null
   const modelsQuery = useCredentialModels(
     selectedResource,
-    detailSheetOpen && (drawerTab === 'metadata' || drawerTab === 'models'),
+    detailSheetOpen &&
+      ((drawerTab === 'metadata' && selectedResource?.ownership !== 'private') ||
+        drawerTab === 'models'),
   )
-  const selectedResources = resources.filter((resource) => selectedResourceIds.has(resource.id))
+  const selectedResources = filteredResources.filter((resource) =>
+    selectedResourceIds.has(resource.id),
+  )
   const selectedDisabledCount = selectedResources.filter((resource) => resource.disabled).length
   const selectedEnabledCount = selectedResources.length - selectedDisabledCount
   const uploadInProgress = uploadItems.some(
@@ -924,6 +1066,7 @@ export function AccountsPanel({
   )
 
   const handleClearFilters = () => {
+    setScope({})
     setSearch('')
     setStatusFilter('all')
     setProviderFilter('all')
@@ -935,6 +1078,15 @@ export function AccountsPanel({
   useEffect(() => {
     setSearch((current) => (current === initialSearch ? current : initialSearch))
   }, [initialSearch])
+
+  useEffect(() => {
+    if (workbench.snapshot && !workbench.supportsScope) {
+      setScope((current) => (Object.keys(current).length ? {} : current))
+      setStatusFilter((current) =>
+        ['pending', 'refreshing', 'error', 'unknown'].includes(current) ? 'all' : current,
+      )
+    }
+  }, [workbench.snapshot, workbench.supportsScope])
 
   useEffect(() => {
     if (
@@ -964,15 +1116,19 @@ export function AccountsPanel({
   }, [initialCredentialId, initialSearch, resources])
 
   useEffect(() => {
-    if (selectedResourceId && !resources.some((resource) => resource.id === selectedResourceId)) {
+    if (
+      selectedResourceId &&
+      !workbench.scopePending &&
+      (!selectedResource || workbench.scopeError)
+    ) {
       setSelectedResourceId(null)
       setDrawerTab('overview')
       setDetailSheetOpen(false)
     }
-  }, [resources, selectedResourceId])
+  }, [selectedResource, selectedResourceId, workbench.scopePending, workbench.scopeError])
 
   useEffect(() => {
-    const resourceIds = new Set(resources.map((resource) => resource.id))
+    const resourceIds = new Set(filteredResources.map((resource) => resource.id))
     setSelectedResourceIds((current) => {
       const nextSelection = new Set(
         Array.from(current).filter((resourceId) => resourceIds.has(resourceId)),
@@ -980,7 +1136,7 @@ export function AccountsPanel({
 
       return nextSelection.size === current.size ? current : nextSelection
     })
-  }, [resources])
+  }, [filteredResources])
 
   useEffect(() => {
     if (!workbench.snapshot) return
@@ -1200,10 +1356,17 @@ export function AccountsPanel({
     if (selectedResources.length === 0) return
 
     try {
-      await workbench.bulkUpdateStatus({
+      const failed = await workbench.bulkChange({
         resources: selectedResources,
-        disabled,
+        action: disabled ? 'disable' : 'enable',
       })
+      if (failed.size) {
+        setSelectedResourceIds(failed)
+        toast.error(
+          t('ownership.partial', { failed: failed.size, total: selectedResources.length }),
+        )
+        return
+      }
       toast.success(
         t(disabled ? 'credentialsPage.toast.bulkDisabled' : 'credentialsPage.toast.bulkEnabled', {
           count: selectedResources.length,
@@ -1229,6 +1392,11 @@ export function AccountsPanel({
     if (!currentConfirmation) return
 
     try {
+      if (currentConfirmation.type === 'download') {
+        await handleDownload(currentConfirmation.resource)
+        setConfirmation(null)
+        return
+      }
       if (currentConfirmation.type === 'delete') {
         await workbench.deleteCredential(currentConfirmation.resource)
         toast.success(t('credentialsPage.toast.deleted'))
@@ -1242,15 +1410,27 @@ export function AccountsPanel({
           setDetailSheetOpen(false)
         }
       } else {
-        await workbench.bulkDeleteCredentials(currentConfirmation.resources)
-        toast.success(
-          t('credentialsPage.toast.bulkDeleted', {
-            count: currentConfirmation.resources.length,
-          }),
-        )
-        setSelectedResourceIds(new Set())
+        const failed = await workbench.bulkChange({
+          resources: currentConfirmation.resources,
+          action: 'delete',
+        })
+        if (failed.size)
+          toast.error(
+            t('ownership.partial', {
+              failed: failed.size,
+              total: currentConfirmation.resources.length,
+            }),
+          )
+        else
+          toast.success(
+            t('credentialsPage.toast.bulkDeleted', {
+              count: currentConfirmation.resources.length,
+            }),
+          )
+        setSelectedResourceIds(failed)
         if (
           selectedResourceId &&
+          !failed.has(selectedResourceId) &&
           currentConfirmation.resources.some((resource) => resource.id === selectedResourceId)
         ) {
           setSelectedResourceId(null)
@@ -1297,23 +1477,44 @@ export function AccountsPanel({
   }
 
   const confirmationCopy =
-    confirmation?.type === 'delete'
+    confirmation?.type === 'download'
       ? {
-          title: t('credentialsPage.delete.title'),
-          description: t('credentialsPage.delete.confirm', {
+          title: t('credentialsPage.actions.download'),
+          description: t('ownership.download', {
             name: getCredentialDisplayName(confirmation.resource),
           }),
-          action: t('credentialsPage.actions.delete'),
+          action: t('credentialsPage.actions.download'),
         }
-      : confirmation?.type === 'bulkDelete'
+      : confirmation?.type === 'delete'
         ? {
-            title: t('credentialsPage.bulk.deleteTitle'),
-            description: t('credentialsPage.bulk.deleteConfirm', {
-              count: confirmation.resources.length,
-            }),
-            action: t('credentialsPage.bulk.deleteSelected'),
+            title: t('credentialsPage.delete.title'),
+            description: t(
+              confirmation.resource.ownership === 'private'
+                ? 'ownership.delete'
+                : 'credentialsPage.delete.confirm',
+              {
+                name: getCredentialDisplayName(confirmation.resource),
+                owner: confirmation.resource.username ?? confirmation.resource.userId,
+              },
+            ),
+            action: t('credentialsPage.actions.delete'),
           }
-        : null
+        : confirmation?.type === 'bulkDelete'
+          ? {
+              title: t('credentialsPage.bulk.deleteTitle'),
+              description: t(
+                confirmation.resources.some((r) => r.ownership === 'private')
+                  ? 'ownership.deleteMany'
+                  : 'credentialsPage.bulk.deleteConfirm',
+                {
+                  count: confirmation.resources.length,
+                  privateCount: confirmation.resources.filter((r) => r.ownership === 'private')
+                    .length,
+                },
+              ),
+              action: t('credentialsPage.bulk.deleteSelected'),
+            }
+          : null
 
   return (
     <section className="grid w-full gap-4">
@@ -1325,14 +1526,14 @@ export function AccountsPanel({
               <ModelDiagnosticsDialog />
               <Button
                 variant="outline"
-                disabled={workbench.mutating}
+                disabled={workbench.mutating || workbench.scopeError || !filteredResources.length}
                 onClick={() => {
                   workbench.refreshTokens.reset()
                   setRefreshOpen(true)
                 }}
               >
                 <RefreshCw />
-                {t('credentialActions.refreshAll')}
+                {t(hasActiveFilters ? 'ownership.refresh' : 'credentialActions.refreshAll')}
               </Button>
               <Button
                 size="md"
@@ -1348,6 +1549,8 @@ export function AccountsPanel({
         />
         <AccountsToolbar
           resources={resources}
+          scope={workbench.supportsScope ? scope : undefined}
+          onScopeChange={setScope}
           search={search}
           statusFilter={statusFilter}
           providerFilter={providerFilter}
@@ -1366,11 +1569,11 @@ export function AccountsPanel({
           onClearFilters={handleClearFilters}
         />
         <TableSurfaceContent>
-          {selectedResourceIds.size > 0 ? (
+          {selectedResources.length > 0 && !workbench.scopeError ? (
             <div className="bg-muted/60 mb-3 flex flex-col gap-3 rounded-md border px-3 py-2.5 lg:flex-row lg:items-center lg:justify-between">
               <div className="min-w-0">
                 <p className="text-sm font-medium">
-                  {t('credentialsPage.bulk.selected', { count: selectedResourceIds.size })}
+                  {t('credentialsPage.bulk.selected', { count: selectedResources.length })}
                 </p>
                 <p className="text-muted-foreground mt-0.5 text-xs">
                   {t('credentialsPage.bulk.selectedSummary', {
@@ -1379,7 +1582,7 @@ export function AccountsPanel({
                   })}
                 </p>
               </div>
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
                 <Button
                   variant="text"
                   size="md"
@@ -1418,78 +1621,91 @@ export function AccountsPanel({
               </div>
             </div>
           ) : null}
-          <CredentialList
-            resources={filteredResources}
-            selectedResourceId={selectedResourceId}
-            selectedResourceIds={selectedResourceIds}
-            mutating={workbench.mutating}
-            cooldownResetSupported={workbench.credentialCooldownReset}
-            quotaAvailable={quotaAvailable}
-            quotaLoading={quotaLoading}
-            quotaReadFailed={quotaReadFailed}
-            quotaRecollectAvailable={quotaRecollectAvailable && Boolean(onCollectQuota)}
-            quotaSyncing={quotaSyncing}
-            quotaTruncated={quotaTruncated}
-            quotaMap={resolvedQuotaMap}
-            quotaCollectingIds={quotaCollectingIds}
-            inFlightByCredentialId={inFlightByCredentialId}
-            inFlightAvailability={{
-              available: workbench.credentialInFlight || workbench.credentialConcurrencyLimits,
-              pending:
-                (workbench.credentialInFlight && workbench.inFlightPending) ||
-                (workbench.credentialConcurrencyLimits && workbench.concurrencyPending),
-              stale:
-                workbench.inFlightStale ||
-                workbench.concurrencyStale ||
-                Boolean(workbench.inFlightSnapshot?.stale) ||
-                Boolean(
-                  workbench.inFlightSnapshot &&
-                  (!workbench.inFlightSnapshot.coverageComplete ||
-                    !workbench.inFlightSnapshot.aggregatesComplete),
-                ),
-              errorMessage: concurrencyErrorMessage || null,
-            }}
-            emptyState={resources.length > 0 && hasActiveFilters ? 'filtered-empty' : 'empty'}
-            onClearFilters={handleClearFilters}
-            onCollectQuota={(resource) => void onCollectQuota?.(resource)}
-            standalone={workbench.standalone}
-            onRefreshToken={(target) =>
-              workbench.refreshTokens.mutate(target, {
-                onSuccess: () => toast.success(t('credentialActions.done')),
-                onError: (error) => {
-                  const e = toManagementApiError(error)
-                  toast.error(
-                    t(
-                      e.backendCode === 'refresh_outcome_unknown' ||
-                        e.message.includes('refresh_outcome_unknown')
-                        ? 'credentialActions.unknown'
-                        : e.backendCode === 'refresh_failed'
-                          ? 'credentialActions.failed'
-                          : operationErrorKey(error, true),
-                    ),
-                  )
-                },
-              })
-            }
-            onClearCooldown={(resource) => void handleClearCooldown(resource)}
-            onDeleteResource={(resource) => {
-              handleDelete(resource)
-            }}
-            onDownloadResource={(resource) => void handleDownload(resource)}
-            onOpenDrawer={(resource, tab) => {
-              detailTriggerRef.current =
-                document.activeElement instanceof HTMLElement ? document.activeElement : null
-              setSelectedResourceId(resource.id)
-              setDrawerTab(tab)
-              setDetailSheetOpen(true)
-            }}
-            onSaveInline={handleInlineMetadataSave}
-            onToggleSelection={handleToggleSelection}
-            onToggleAll={handleToggleAll}
-            onToggleStatus={(resource, disabled) => {
-              void handleSetStatus(resource, disabled)
-            }}
-          />
+          {workbench.scopePending ? (
+            <Skeleton className="h-40 w-full" />
+          ) : workbench.scopeError ? (
+            <CredentialErrorState
+              errorMessage={t('operationState.unavailable')}
+              onRetry={workbench.refetch}
+            />
+          ) : (
+            <CredentialList
+              resources={filteredResources}
+              selectedResourceId={selectedResourceId}
+              selectedResourceIds={selectedResourceIds}
+              mutating={workbench.mutating}
+              cooldownResetSupported={workbench.credentialCooldownReset}
+              quotaAvailable={quotaAvailable}
+              quotaLoading={quotaLoading}
+              quotaReadFailed={quotaReadFailed}
+              quotaRecollectAvailable={quotaRecollectAvailable && Boolean(onCollectQuota)}
+              quotaSyncing={quotaSyncing}
+              quotaTruncated={quotaTruncated}
+              quotaMap={resolvedQuotaMap}
+              quotaCollectingIds={quotaCollectingIds}
+              inFlightByCredentialId={inFlightByCredentialId}
+              inFlightAvailability={{
+                available: workbench.credentialInFlight || workbench.credentialConcurrencyLimits,
+                pending:
+                  (workbench.credentialInFlight && workbench.inFlightPending) ||
+                  (workbench.credentialConcurrencyLimits && workbench.concurrencyPending),
+                stale:
+                  workbench.inFlightStale ||
+                  workbench.concurrencyStale ||
+                  Boolean(workbench.inFlightSnapshot?.stale) ||
+                  Boolean(
+                    workbench.inFlightSnapshot &&
+                    (!workbench.inFlightSnapshot.coverageComplete ||
+                      !workbench.inFlightSnapshot.aggregatesComplete),
+                  ),
+                errorMessage: concurrencyErrorMessage || null,
+              }}
+              emptyState={resources.length > 0 && hasActiveFilters ? 'filtered-empty' : 'empty'}
+              onClearFilters={handleClearFilters}
+              onCollectQuota={(resource) => void onCollectQuota?.(resource)}
+              standalone={workbench.standalone}
+              onRefreshToken={(target) =>
+                workbench.refreshTokens.mutate(target, {
+                  onSuccess: () => toast.success(t('credentialActions.done')),
+                  onError: (error) => {
+                    const e = toManagementApiError(error)
+                    toast.error(
+                      t(
+                        e.backendCode === 'refresh_outcome_unknown' ||
+                          e.message.includes('refresh_outcome_unknown')
+                          ? 'credentialActions.unknown'
+                          : e.backendCode === 'refresh_failed'
+                            ? 'credentialActions.failed'
+                            : operationErrorKey(error, true),
+                      ),
+                    )
+                  },
+                })
+              }
+              onClearCooldown={(resource) => void handleClearCooldown(resource)}
+              onDeleteResource={(resource) => {
+                handleDelete(resource)
+              }}
+              onDownloadResource={(resource) =>
+                resource.ownership === 'private'
+                  ? setConfirmation({ type: 'download', resource })
+                  : void handleDownload(resource)
+              }
+              onOpenDrawer={(resource, tab) => {
+                detailTriggerRef.current =
+                  document.activeElement instanceof HTMLElement ? document.activeElement : null
+                setSelectedResourceId(resource.id)
+                setDrawerTab(tab)
+                setDetailSheetOpen(true)
+              }}
+              onSaveInline={handleInlineMetadataSave}
+              onToggleSelection={handleToggleSelection}
+              onToggleAll={handleToggleAll}
+              onToggleStatus={(resource, disabled) => {
+                void handleSetStatus(resource, disabled)
+              }}
+            />
+          )}
           {quotaAvailable && quotaTruncated ? (
             <p className="text-muted-foreground mt-3 text-xs leading-5">
               {t('upstreamPage.quota.truncated', { count: upstreamQuotaListLimit })}
@@ -1544,7 +1760,11 @@ export function AccountsPanel({
               onUpdateMetadata={handleMetadataUpdate}
               onToggleStatus={() => handleToggleStatus(selectedResource)}
               onFetchModels={handleFetchModels}
-              onDownload={() => handleDownload(selectedResource)}
+              onDownload={async () => {
+                if (selectedResource.ownership === 'private')
+                  setConfirmation({ type: 'download', resource: selectedResource })
+                else await handleDownload(selectedResource)
+              }}
               onDelete={() => {
                 setDetailSheetOpen(false)
                 handleDelete(selectedResource)
@@ -1561,6 +1781,21 @@ export function AccountsPanel({
 
       <RefreshDialog
         refresh={workbench.refreshTokens}
+        filters={workbench.filters}
+        filtered={hasActiveFilters}
+        count={filteredResources.length}
+        targets={
+          hasActiveFilters &&
+          (search.trim() ||
+            websocketOnly ||
+            (quotaAvailable && attentionOnly) ||
+            statusFilter === 'unavailable' ||
+            !workbench.supportsScope)
+            ? filteredResources.flatMap(
+                (resource) => refreshSelector(resource, workbench.standalone) ?? [],
+              )
+            : undefined
+        }
         open={refreshOpen}
         close={() => {
           setRefreshOpen(false)
@@ -1596,7 +1831,7 @@ export function AccountsPanel({
           if (!open && !workbench.mutating) setConfirmation(null)
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent className="max-h-[90dvh] overflow-y-auto">
           <AlertDialogHeader>
             <AlertDialogTitle>{confirmationCopy?.title}</AlertDialogTitle>
             <AlertDialogDescription>{confirmationCopy?.description}</AlertDialogDescription>
@@ -1606,7 +1841,11 @@ export function AccountsPanel({
               {t('common.cancel')}
             </AlertDialogCancel>
             <AlertDialogAction
-              className="bg-destructive hover:bg-destructive/90 focus-visible:ring-destructive/20 dark:bg-destructive/60 dark:focus-visible:ring-destructive/40 text-white"
+              className={
+                confirmation?.type !== 'download'
+                  ? buttonVariants({ variant: 'destructive' })
+                  : undefined
+              }
               disabled={workbench.mutating}
               onClick={(event) => {
                 event.preventDefault()

@@ -274,14 +274,20 @@ export function UserModelCatalogPage() {
             <p className="text-sm font-medium">
               {catalog.access.reason === 'no_api_keys'
                 ? t('userModels.access.noApiKeys.title')
-                : t('userModels.access.modelGroups.title')}
+                : catalog.access.reason === 'credentials'
+                  ? t('userModels.access.credentials.title')
+                  : t('userModels.access.modelGroups.title')}
             </p>
             <p className="text-muted-foreground mt-1 max-w-[68ch] text-sm leading-6">
               {catalog.access.reason === 'no_api_keys'
                 ? t('userModels.access.noApiKeys.description')
-                : t('userModels.access.modelGroups.description', {
-                    keys: catalog.access.apiKeyCount,
-                  })}
+                : catalog.access.reason === 'credentials'
+                  ? t('userModels.access.credentials.description', {
+                      keys: catalog.access.apiKeyCount,
+                    })
+                  : t('userModels.access.modelGroups.description', {
+                      keys: catalog.access.apiKeyCount,
+                    })}
             </p>
           </div>
         ) : null}

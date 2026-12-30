@@ -84,6 +84,29 @@ test('only ambiguous or unidentified bindings need a visible credential ID', () 
   expect(markup).toContain(en.common.usersPage.groups.credentialState.unresolved)
 })
 
+test.each([true, false, undefined])(
+  'an empty model scope respects channels_removed=%s',
+  (removed) => {
+    const markup = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider>
+          <AccessGroupBindingsTable
+            kind="model"
+            groupDetails={[{ ...binding(1, 'my-model'), kind: 'model', channelsRemoved: removed }]}
+            channelGroups={[]}
+            channelBindingsSupported
+            onDeleteDetail={() => {}}
+          />
+        </TooltipProvider>
+      </I18nextProvider>,
+    )
+    const inherited = en.common.usersPage.groups.detailChannelsInherit
+    const blocked = en.common.keyScope.blocked
+    expect(markup).toContain(removed ? blocked : inherited)
+    expect(markup).not.toContain(removed ? inherited : blocked)
+  },
+)
+
 test('model labels retain the exact model ID and unknown aliases have a neutral icon', () => {
   const known = renderToStaticMarkup(
     <ScopeModelIdentity modelId="deepseek-chat" displayName="Team chat" />,

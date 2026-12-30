@@ -64,6 +64,7 @@ import {
 import { Skeleton } from '@/components/ui/skeleton'
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Textarea } from '@/components/ui/textarea'
+import { ProxyAssignment } from '@/features/config/proxy-assignment'
 import { isValidProxyUrl } from '@/features/credentials/credential-detail-drawer'
 import { AcpProviderModels } from '@/features/providers/acp-provider-models'
 import { ProviderConnectionPoolEditor } from '@/features/providers/provider-connection-pool-editor'
@@ -1015,6 +1016,7 @@ function ProviderModelCatalogSummary({
 
 export function ProviderFormPanel({
   mode,
+  home,
   descriptor,
   resource,
   mutating,
@@ -1027,6 +1029,7 @@ export function ProviderFormPanel({
   onTestModel,
 }: {
   mode: PanelMode
+  home?: boolean
   descriptor: ProviderDescriptor
   resource: ProviderResource | null
   mutating: boolean
@@ -1050,6 +1053,7 @@ export function ProviderFormPanel({
   const [localError, setLocalError] = useState<string | null>(null)
   const [fieldErrors, setFieldErrors] = useState<ProviderFieldErrors>({})
   const [modelDiscoveryOpen, setModelDiscoveryOpen] = useState(false)
+  const [proxyCredential, setProxyCredential] = useState('')
   const [modelDiscoverySearch, setModelDiscoverySearch] = useState('')
   const [modelDiscoveryModels, setModelDiscoveryModels] = useState<ProviderDiscoveredModel[]>([])
   const [modelDiscoverySelected, setModelDiscoverySelected] = useState<Set<string>>(() => new Set())
@@ -1482,6 +1486,8 @@ export function ProviderFormPanel({
     : []
 
   if (mode === 'detail' && resource) {
+    const ids = resource.credentialIds ?? []
+    const credentialId = ids.includes(proxyCredential) ? proxyCredential : ids[0]
     return (
       <div className={cn('min-w-0', className)}>
         <div className="flex items-start justify-between gap-3">
@@ -1506,6 +1512,25 @@ export function ProviderFormPanel({
           ))}
         </dl>
 
+        {home && credentialId && (
+          <div className="mt-5 grid gap-2">
+            {ids.length > 1 && (
+              <Select value={credentialId} onValueChange={setProxyCredential}>
+                <SelectTrigger aria-label={t('modelStates.credentialId')}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {ids.map((id) => (
+                    <SelectItem key={id} value={id}>
+                      {id}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
+            <ProxyAssignment key={credentialId} target={{ kind: 'credential', id: credentialId }} />
+          </div>
+        )}
         <Collapsible className="mt-5 rounded-md border px-3 py-2.5 text-sm">
           <CollapsibleTrigger className="group focus-visible:ring-ring/50 flex w-full items-center justify-between gap-3 text-left text-sm font-medium outline-none focus-visible:ring-[3px]">
             {t('providersPage.detail.metadataTitle')}
@@ -3582,6 +3607,7 @@ export function ProvidersPanel({
             key={[activeGroup.id, panelMode, selectedResourceId].join('/')}
             className="p-5 pt-10"
             mode={panelMode}
+            home={workbench.home}
             descriptor={activeGroup}
             resource={panelMode === 'edit' ? editingResource : selectedResource}
             mutating={workbench.mutating}

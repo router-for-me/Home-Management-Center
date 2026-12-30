@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 
 import {
   AlertTriangle,
@@ -19,6 +19,13 @@ import {
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import {
+  DrawerScaffoldBody,
+  DrawerScaffoldContent,
+  DrawerScaffoldFooter,
+  DrawerScaffoldForm,
+  DrawerScaffoldHeader,
+} from '@/components/shared/drawer-scaffold'
 import { TableEmptyState } from '@/components/shared/empty-state'
 import { fieldClassName } from '@/components/shared/form-layout'
 import { OverflowTooltipText } from '@/components/shared/overflow-tooltip-text'
@@ -26,11 +33,13 @@ import { PageHeader } from '@/components/shared/page-header'
 import { RowActions } from '@/components/shared/row-actions'
 import { useSecondaryColumns } from '@/components/shared/table-columns'
 import {
+  ContainedTable,
   TableSurface,
   TableSurfaceContent,
   TableSurfaceHeader,
-  tableHeaderClassName,
+  stickyTableHeaderClassName,
 } from '@/components/shared/table-surface'
+import { TableSpacerRow, useVirtualTableRows } from '@/components/shared/virtual-table-rows'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -45,21 +54,15 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from '@/components/ui/sheet'
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { Sheet, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { Skeleton } from '@/components/ui/skeleton'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
+import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Textarea } from '@/components/ui/textarea'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useAccessKeyWorkbench } from '@/features/access-keys/use-access-key-workbench'
@@ -69,6 +72,8 @@ import {
   ACCESS_KEY_DISPLAY_NAME_MAX_LENGTH,
   type AccessKeyResource,
   type AccessKeysSnapshot,
+  generateAccessKey,
+  hasInvalidKeyPrefix,
 } from '@/lib/api/management/access-keys'
 import type { UserResource } from '@/lib/api/management/users'
 import { cn } from '@/lib/utils'
@@ -80,14 +85,6 @@ type PendingAccessKeyConfirmation =
   | { type: 'replace'; values: string[]; snapshot: AccessKeysSnapshot }
   | { type: 'delete'; resource: AccessKeyResource }
   | { type: 'bulkDelete'; resources: AccessKeyResource[] }
-
-function generateAccessKey() {
-  const bytes = new Uint8Array(24)
-  window.crypto.getRandomValues(bytes)
-  const token = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
-
-  return `sk-${token}`
-}
 
 function formatAccessKeyIdentity(resource: AccessKeyResource) {
   const identity = resource.identifier
@@ -196,10 +193,6 @@ function AccessKeyIdentifier({
 function userLabel(users: UserResource[], userId: number | null) {
   if (!userId) return null
   return users.find((user) => user.numericId === userId)?.username ?? `#${userId}`
-}
-
-async function copyToClipboard(value: string) {
-  await navigator.clipboard.writeText(value)
 }
 
 function AccessKeysDisconnectedState() {
@@ -338,10 +331,19 @@ export function AccessKeyList({
    * status and key length belong in the detail sheet.
    */
   const showSecondary = useSecondaryColumns()
+  const selectable = resources.filter((resource) => !resource.privateKey)
   const allSelected =
-    resources.length > 0 && resources.every((resource) => selectedKeyIds.has(resource.id))
+    selectable.length > 0 && selectable.every((resource) => selectedKeyIds.has(resource.id))
   const partiallySelected =
-    !allSelected && resources.some((resource) => selectedKeyIds.has(resource.id))
+    !allSelected && selectable.some((resource) => selectedKeyIds.has(resource.id))
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const rows = useVirtualTableRows({
+    scrollRef,
+    rowCount: resources.length,
+    estimatedRowHeight: 78,
+    resetKey: resources[0]?.id,
+  })
+  const colSpan = showSecondary ? 9 : 3
 
   if (resources.length === 0) {
     return <TableEmptyState kind="empty" className="m-0" title={t('accessKeysPage.list.empty')} />
@@ -351,15 +353,17 @@ export function AccessKeyList({
     // Below 40rem: no min-width floor, and fixed layout. Dropping the floor alone
     // is not enough — an auto-layout table ignores a cell's max-width and sizes the
     // column to its content, which kept this one 298px wider than the viewport.
-    <Table
+    <ContainedTable
+      containerRef={scrollRef}
       containerClassName="rounded-md border"
-      className={cn(!showSecondary && 'table-fixed', 'sm:min-w-[1032px]')}
+      className="table-fixed sm:min-w-[1360px]"
     >
-      <TableHeader className={tableHeaderClassName}>
+      <TableHeader className={stickyTableHeaderClassName}>
         <TableRow variant="static">
           <TableHead className="w-10">
             <Checkbox
               checked={partiallySelected ? 'indeterminate' : allSelected}
+              disabled={!selectable.length}
               aria-label={t('accessKeysPage.bulk.selectAll')}
               onCheckedChange={onToggleAll}
             />
@@ -381,11 +385,11 @@ export function AccessKeyList({
                   </TooltipContent>
                 </Tooltip>
               </TableHead>
-              <TableHead>{t('accessKeysPage.list.owner')}</TableHead>
-              <TableHead>{t('accessKeysPage.list.credentialScope')}</TableHead>
-              <TableHead>{t('accessKeysPage.list.modelScope')}</TableHead>
-              <TableHead>{t('accessKeysPage.list.length')}</TableHead>
-              <TableHead>{t('accessKeysPage.list.status')}</TableHead>
+              <TableHead className="w-36">{t('accessKeysPage.list.owner')}</TableHead>
+              <TableHead className="w-48">{t('accessKeysPage.list.credentialScope')}</TableHead>
+              <TableHead className="w-44">{t('accessKeysPage.list.modelScope')}</TableHead>
+              <TableHead className="w-20">{t('accessKeysPage.list.length')}</TableHead>
+              <TableHead className="w-40">{t('accessKeysPage.list.status')}</TableHead>
             </>
           ) : null}
           <TableHead className="table-sticky-action-head table-action-column-3 text-right">
@@ -396,110 +400,149 @@ export function AccessKeyList({
         </TableRow>
       </TableHeader>
       <TableBody>
-        {resources.map((resource) => (
-          <TableRow
-            key={resource.id}
-            className={cn('group', selectedKeyId === resource.id ? 'bg-primary/8' : null)}
-            variant="resource"
-          >
-            <TableCell>
-              <Checkbox
-                checked={selectedKeyIds.has(resource.id)}
-                aria-label={t('accessKeysPage.bulk.selectOne', {
-                  key: formatAccessKeyIdentity(resource),
-                })}
-                onCheckedChange={() => onToggleSelection(resource)}
-                onClick={(event) => event.stopPropagation()}
-              />
-            </TableCell>
-            <TableCell className={showSecondary ? 'w-[220px] max-w-[220px]' : 'max-w-0'}>
-              <AccessKeyIdentity
-                resource={resource}
-                onCopy={onCopy}
-                onCopyIdentifier={onCopyIdentifier}
-                compact={!showSecondary}
-              />
-            </TableCell>
-            {showSecondary ? (
-              <>
-                <TableCell>
-                  <AccessKeyIdentifier resource={resource} onCopy={onCopyIdentifier} />
-                </TableCell>
-                <TableCell>
-                  {userLabel(users, resource.userId) ?? (
-                    <span className="text-muted-foreground">
-                      {t('accessKeysPage.list.unassigned')}
-                    </span>
-                  )}
-                </TableCell>
-                <TableCell className="max-w-[220px] truncate">
-                  {groupListLabel(
-                    channelGroups,
-                    resource.channelGroupIds,
-                    t('accessKeysPage.list.unrestricted'),
-                  )}
-                </TableCell>
-                <TableCell className="max-w-[220px] truncate">
-                  {groupListLabel(
-                    modelGroups,
-                    resource.modelGroupIds,
-                    t('accessKeysPage.list.unrestricted'),
-                  )}
-                </TableCell>
-                <TableCell>{resource.length}</TableCell>
-                <TableCell>
-                  <span className="border-primary/30 bg-primary/10 text-primary inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs font-medium">
-                    <CheckCircle2 className="size-3" aria-hidden="true" />
-                    {t('accessKeysPage.status.accepted')}
-                  </span>
-                </TableCell>
-              </>
-            ) : null}
-            <TableCell className="table-sticky-action-cell table-action-column-3 text-right transition-colors">
-              {/*
+        <TableSpacerRow colSpan={colSpan} height={rows.paddingTop} />
+        {rows.items.map(({ index }) => {
+          const resource = resources[index]
+          const blocked = resource.channelsRemoved || resource.modelGroupsRemoved
+          return (
+            <TableRow
+              key={resource.id}
+              ref={rows.measureRow}
+              data-index={index}
+              className={cn('group', selectedKeyId === resource.id ? 'bg-primary/8' : null)}
+              variant="resource"
+            >
+              <TableCell>
+                <Checkbox
+                  disabled={resource.privateKey}
+                  checked={selectedKeyIds.has(resource.id)}
+                  aria-label={t('accessKeysPage.bulk.selectOne', {
+                    key: formatAccessKeyIdentity(resource),
+                  })}
+                  onCheckedChange={() => onToggleSelection(resource)}
+                  onClick={(event) => event.stopPropagation()}
+                />
+              </TableCell>
+              <TableCell className={showSecondary ? 'w-[220px] max-w-[220px]' : 'max-w-0'}>
+                <AccessKeyIdentity
+                  resource={resource}
+                  onCopy={onCopy}
+                  onCopyIdentifier={onCopyIdentifier}
+                  compact={!showSecondary}
+                />
+                {resource.keyType && (
+                  <p
+                    className="text-meta text-muted-foreground truncate"
+                    title={resource.authId ?? undefined}
+                  >
+                    {t(`keyScope.${resource.keyType}`)}
+                    {resource.authId && ' · ' + resource.authId}
+                  </p>
+                )}
+                {blocked && !showSecondary && (
+                  <p className="text-destructive text-meta">{t('keyScope.blocked')}</p>
+                )}
+              </TableCell>
+              {showSecondary ? (
+                <>
+                  <TableCell>
+                    <AccessKeyIdentifier resource={resource} onCopy={onCopyIdentifier} />
+                  </TableCell>
+                  <TableCell className="truncate">
+                    {userLabel(users, resource.userId) ?? (
+                      <span className="text-muted-foreground">
+                        {t('accessKeysPage.list.unassigned')}
+                      </span>
+                    )}
+                  </TableCell>
+                  <TableCell className="max-w-[220px] truncate">
+                    {resource.channelsRemoved
+                      ? t('keyScope.removed')
+                      : groupListLabel(
+                          channelGroups,
+                          resource.channelGroupIds,
+                          t(
+                            resource.privateKey
+                              ? 'keyScope.noGroups'
+                              : 'accessKeysPage.list.unrestricted',
+                          ),
+                        )}
+                  </TableCell>
+                  <TableCell className="max-w-[220px] truncate">
+                    {resource.modelGroupsRemoved
+                      ? t('keyScope.removed')
+                      : groupListLabel(
+                          modelGroups,
+                          resource.modelGroupIds,
+                          t(
+                            resource.privateKey
+                              ? 'keyScope.noGroups'
+                              : 'accessKeysPage.list.unrestricted',
+                          ),
+                        )}
+                  </TableCell>
+                  <TableCell>{resource.length}</TableCell>
+                  <TableCell>
+                    {blocked ? (
+                      <span className="text-destructive text-meta">{t('keyScope.blocked')}</span>
+                    ) : (
+                      <span className="border-primary/30 bg-primary/10 text-primary inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs font-medium">
+                        <CheckCircle2 className="size-3" aria-hidden="true" />
+                        {t('accessKeysPage.status.accepted')}
+                      </span>
+                    )}
+                  </TableCell>
+                </>
+              ) : null}
+              <TableCell className="table-sticky-action-cell table-action-column-3 text-right transition-colors">
+                {/*
                 View and edit lead on wide tables, with key copying beside the
                 masked value. Compact tables move key copying into the menu
                 to preserve readable identity text.
               */}
-              <RowActions
-                menuLabel={formatAccessKeyIdentity(resource)}
-                actions={[
-                  ...(!showSecondary
-                    ? [
-                        {
-                          id: 'copy-key',
-                          label: t('accessKeysPage.actions.copyKey', { key: resource.maskedValue }),
-                          icon: Copy,
-                          onSelect: () => onCopy(resource),
-                        },
-                      ]
-                    : []),
-                  {
-                    id: 'view',
-                    label: t('accessKeysPage.actions.view'),
-                    icon: Eye,
-                    onSelect: () => onSelectKey(resource),
-                  },
-                  {
-                    id: 'edit',
-                    label: t('accessKeysPage.actions.edit'),
-                    icon: Pencil,
-                    onSelect: () => onEditKey(resource),
-                  },
-                  {
-                    id: 'delete',
-                    label: t('accessKeysPage.actions.delete'),
-                    icon: Trash2,
-                    tone: 'destructive' as const,
-                    onSelect: () => onDeleteKey(resource),
-                  },
-                ]}
-              />
-            </TableCell>
-          </TableRow>
-        ))}
+                <RowActions
+                  menuLabel={formatAccessKeyIdentity(resource)}
+                  actions={[
+                    ...(!showSecondary
+                      ? [
+                          {
+                            id: 'copy-key',
+                            label: t('accessKeysPage.actions.copyKey', {
+                              key: resource.maskedValue,
+                            }),
+                            icon: Copy,
+                            onSelect: () => onCopy(resource),
+                          },
+                        ]
+                      : []),
+                    {
+                      id: 'view',
+                      label: t('accessKeysPage.actions.view'),
+                      icon: Eye,
+                      onSelect: () => onSelectKey(resource),
+                    },
+                    {
+                      id: 'edit',
+                      label: t('accessKeysPage.actions.edit'),
+                      icon: Pencil,
+                      onSelect: () => onEditKey(resource),
+                    },
+                    !resource.privateKey && {
+                      id: 'delete',
+                      label: t('accessKeysPage.actions.delete'),
+                      icon: Trash2,
+                      tone: 'destructive' as const,
+                      onSelect: () => onDeleteKey(resource),
+                    },
+                  ]}
+                />
+              </TableCell>
+            </TableRow>
+          )
+        })}
+        <TableSpacerRow colSpan={colSpan} height={rows.paddingBottom} />
       </TableBody>
-    </Table>
+    </ContainedTable>
   )
 }
 
@@ -534,6 +577,7 @@ function AccessKeyDetailContent({
 }) {
   const { t } = useTranslation()
   const [showSecret, setShowSecret] = useState(false)
+  const [confirmRotation, setConfirmRotation] = useState(false)
   const [keyValue, setKeyValue] = useState('')
   const [displayNameValue, setDisplayNameValue] = useState('')
   const [localError, setLocalError] = useState<string | null>(null)
@@ -541,6 +585,7 @@ function AccessKeyDetailContent({
 
   useEffect(() => {
     setShowSecret(false)
+    setConfirmRotation(false)
     setLocalError(null)
     setFieldErrors({})
     setKeyValue(mode === 'edit' && resource ? resource.value : '')
@@ -552,6 +597,11 @@ function AccessKeyDetailContent({
     const trimmed = keyValue.trim()
     if (!trimmed) {
       nextErrors.keyValue = t('accessKeysPage.form.validation.required')
+    } else if (
+      (mode === 'create' || trimmed !== resource?.value) &&
+      hasInvalidKeyPrefix(trimmed, mode === 'edit' ? resource?.keyType : 'public')
+    ) {
+      nextErrors.keyValue = t('keyScope.prefix')
     }
 
     const trimmedDisplayName = displayNameValue.trim()
@@ -567,8 +617,7 @@ function AccessKeyDetailContent({
     return nextErrors
   }
 
-  const handleCreateOrUpdate = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
+  const handleCreateOrUpdate = async (confirmed = false) => {
     const nextErrors = validateDraft()
     if (Object.keys(nextErrors).length > 0) {
       setFieldErrors(nextErrors)
@@ -581,6 +630,10 @@ function AccessKeyDetailContent({
 
     const trimmed = keyValue.trim()
     const trimmedDisplayName = displayNameValue.trim()
+    if (!confirmed && mode === 'edit' && resource?.privateKey && trimmed !== resource.value) {
+      setConfirmRotation(true)
+      return
+    }
 
     try {
       setLocalError(null)
@@ -601,13 +654,22 @@ function AccessKeyDetailContent({
 
   if (mode === 'create' || mode === 'edit') {
     return (
-      <div className="p-5">
-        <form
-          id="access-key-form"
-          noValidate
-          className="grid gap-4"
-          onSubmit={(event) => void handleCreateOrUpdate(event)}
-        >
+      <DrawerScaffoldForm
+        id="access-key-form"
+        onSubmit={(event) => {
+          event.preventDefault()
+          void handleCreateOrUpdate()
+        }}
+      >
+        <DrawerScaffoldBody className="grid gap-4">
+          {mode === 'edit' && resource?.privateKey && (
+            <p className="text-meta text-muted-foreground wrap-anywhere">
+              {t(`keyScope.${resource.keyType}`)} ·{' '}
+              {resource.authId ?? userLabel(users, resource.userId)}
+              <br />
+              {t('keyScope.rotateHint')}
+            </p>
+          )}
           {supportsDisplayNames ? (
             <label className={fieldClassName}>
               <span>{t('accessKeysPage.form.displayName')}</span>
@@ -654,6 +716,8 @@ function AccessKeyDetailContent({
             <div className="flex gap-2">
               <Input
                 type={showSecret ? 'text' : 'password'}
+                autoComplete="off"
+                spellCheck={false}
                 value={keyValue}
                 disabled={mutating}
                 aria-invalid={Boolean(fieldErrors.keyValue)}
@@ -701,7 +765,7 @@ function AccessKeyDetailContent({
             onClick={() => {
               setLocalError(null)
               setFieldErrors((current) => ({ ...current, keyValue: undefined }))
-              setKeyValue(generateAccessKey())
+              setKeyValue(generateAccessKey(mode === 'edit' ? resource?.keyType : 'public'))
             }}
           >
             <RotateCcw className="size-4" aria-hidden="true" />
@@ -713,35 +777,58 @@ function AccessKeyDetailContent({
               {localError}
             </div>
           ) : null}
-
-          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-            <Button type="button" variant="outline" disabled={mutating} onClick={onCancel}>
-              {t('common.cancel')}
-            </Button>
-            <Button type="submit" disabled={mutating}>
-              {mutating ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : null}
-              {mode === 'create'
-                ? t('accessKeysPage.actions.create')
-                : t('accessKeysPage.actions.save')}
-            </Button>
-          </div>
-        </form>
-      </div>
+        </DrawerScaffoldBody>
+        <DrawerScaffoldFooter>
+          <Button type="button" variant="outline" disabled={mutating} onClick={onCancel}>
+            {t('common.cancel')}
+          </Button>
+          <Button type="submit" disabled={mutating}>
+            {mutating ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : null}
+            {mode === 'create'
+              ? t('accessKeysPage.actions.create')
+              : t('accessKeysPage.actions.save')}
+          </Button>
+        </DrawerScaffoldFooter>
+        <AlertDialog open={confirmRotation} onOpenChange={setConfirmRotation}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>{t('privateKeys.rotate')}</AlertDialogTitle>
+              <AlertDialogDescription>
+                {resource?.maskedValue} · {t('privateKeys.rotateHint')}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
+              <Button
+                type="button"
+                variant="destructive"
+                disabled={mutating}
+                onClick={() => {
+                  setConfirmRotation(false)
+                  void handleCreateOrUpdate(true)
+                }}
+              >
+                {t('privateKeys.rotate')}
+              </Button>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      </DrawerScaffoldForm>
     )
   }
 
   if (!resource) {
     return (
-      <div className="p-5 text-sm">
+      <DrawerScaffoldBody className="text-sm">
         <div className="bg-muted/60 text-muted-foreground flex min-h-48 items-center justify-center rounded-md border px-4 text-center">
           {t('accessKeysPage.detail.empty')}
         </div>
-      </div>
+      </DrawerScaffoldBody>
     )
   }
 
   return (
-    <div className="p-5">
+    <DrawerScaffoldBody>
       <div className="rounded-md border p-3">
         <p className="text-muted-foreground text-xs">{t('accessKeysPage.detail.secret')}</p>
         <p className="mt-2 font-mono text-sm break-all">
@@ -769,30 +856,49 @@ function AccessKeyDetailContent({
         </div>
       </div>
 
+      {resource.keyType && (
+        <div className="text-body mt-4 grid gap-1 wrap-anywhere">
+          <span className="text-label">
+            {t(`keyScope.${resource.keyType}`)} {resource.authId}
+          </span>
+          <p className="text-muted-foreground text-meta">{t(`keyScope.${resource.keyType}Hint`)}</p>
+        </div>
+      )}
       <dl className="mt-5 grid gap-3 text-sm">
         {[
           ...(supportsDisplayNames
             ? [['name', resource.displayName ?? t('accessKeysPage.detail.noName')]]
             : []),
           ...(resource.identifier ? [['identifier', resource.identifier]] : []),
-          ['status', t('accessKeysPage.status.accepted')],
+          [
+            'status',
+            t(
+              resource.channelsRemoved || resource.modelGroupsRemoved
+                ? 'keyScope.blocked'
+                : 'accessKeysPage.status.accepted',
+            ),
+          ],
           ['length', String(resource.length)],
           ['owner', userLabel(users, resource.userId) ?? t('accessKeysPage.list.unassigned')],
           [
             'credentialScope',
-            groupListLabel(
-              channelGroups,
-              resource.channelGroupIds,
-              t('accessKeysPage.list.unrestricted'),
-            ),
+            resource.channelsRemoved
+              ? t('keyScope.removed')
+              : groupListLabel(
+                  channelGroups,
+                  resource.channelGroupIds,
+                  t(resource.privateKey ? 'keyScope.noGroups' : 'accessKeysPage.list.unrestricted'),
+                ),
           ],
           [
             'modelScope',
-            groupListLabel(
-              modelGroups,
-              resource.modelGroupIds,
-              t('accessKeysPage.list.unrestricted'),
-            ),
+            resource.modelGroupsRemoved
+              ? t('keyScope.removed')
+              : groupListLabel(
+                  modelGroups,
+                  resource.modelGroupIds,
+                  t(resource.privateKey ? 'keyScope.noGroups' : 'accessKeysPage.list.unrestricted'),
+                ),
           ],
         ].map(([key, value]) => (
           <div key={key} className="rounded-md border px-3 py-2.5">
@@ -809,17 +915,14 @@ function AccessKeyDetailContent({
           <Pencil className="size-4" aria-hidden="true" />
           {t('accessKeysPage.actions.edit')}
         </Button>
-        <Button
-          variant="outline"
-          className="text-destructive hover:text-destructive"
-          disabled={mutating}
-          onClick={onDelete}
-        >
-          <Trash2 className="size-4" aria-hidden="true" />
-          {t('accessKeysPage.actions.delete')}
-        </Button>
+        {!resource.privateKey && (
+          <Button variant="destructiveText" disabled={mutating} onClick={onDelete}>
+            <Trash2 className="size-4" aria-hidden="true" />
+            {t('accessKeysPage.actions.delete')}
+          </Button>
+        )}
       </div>
-    </div>
+    </DrawerScaffoldBody>
   )
 }
 
@@ -835,12 +938,18 @@ function ReplaceAccessKeysContent({
   onReplace: (values: string[]) => void
 }) {
   const { t } = useTranslation()
+  const typedKeys = resources.some((item) => item.keyType)
   const [replacementValue, setReplacementValue] = useState('')
   const [localError, setLocalError] = useState<string | null>(null)
 
   useEffect(() => {
     setLocalError(null)
-    setReplacementValue(resources.map((item) => item.value).join('\n'))
+    setReplacementValue(
+      resources
+        .filter((item) => !item.privateKey)
+        .map((item) => item.value)
+        .join('\n'),
+    )
   }, [resources])
 
   const handleReplace = (event: React.FormEvent<HTMLFormElement>) => {
@@ -852,6 +961,16 @@ function ReplaceAccessKeysContent({
 
     try {
       setLocalError(null)
+      if (
+        values.some(
+          (value) =>
+            resources.some((item) => item.privateKey && value === item.value) ||
+            (hasInvalidKeyPrefix(value) && !resources.some((item) => item.value === value)),
+        )
+      ) {
+        setLocalError(t('keyScope.prefix'))
+        return
+      }
       onReplace(values)
     } catch (error) {
       setLocalError(error instanceof Error ? error.message : String(error))
@@ -859,12 +978,12 @@ function ReplaceAccessKeysContent({
   }
 
   return (
-    <div className="p-5">
-      <div className="border-warning/35 bg-warning/12 text-warning-foreground dark:text-warning flex gap-3 rounded-md border px-3 py-2.5 text-sm leading-6">
-        <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-        <span>{t('accessKeysPage.replace.warning')}</span>
-      </div>
-      <form noValidate className="mt-5 grid gap-4" onSubmit={handleReplace}>
+    <DrawerScaffoldForm onSubmit={handleReplace}>
+      <DrawerScaffoldBody className="grid gap-4">
+        <div className="border-warning/35 bg-warning/12 text-warning-foreground dark:text-warning flex gap-3 rounded-md border px-3 py-2.5 text-sm leading-6">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+          <span>{t(typedKeys ? 'keyScope.replace' : 'accessKeysPage.replace.warning')}</span>
+        </div>
         <label className={fieldClassName}>
           <span>{t('accessKeysPage.replace.textarea')}</span>
           <Textarea
@@ -880,19 +999,18 @@ function ReplaceAccessKeysContent({
             {localError}
           </div>
         ) : null}
-
-        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-          <Button type="button" variant="outline" disabled={mutating} onClick={onCancel}>
-            {t('common.cancel')}
-          </Button>
-          <Button type="submit" variant="warning" disabled={mutating}>
-            {mutating ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : null}
-            <Save className="size-4" aria-hidden="true" />
-            {t('accessKeysPage.actions.replace')}
-          </Button>
-        </div>
-      </form>
-    </div>
+      </DrawerScaffoldBody>
+      <DrawerScaffoldFooter>
+        <Button type="button" variant="outline" disabled={mutating} onClick={onCancel}>
+          {t('common.cancel')}
+        </Button>
+        <Button type="submit" variant="warning" disabled={mutating}>
+          {mutating ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : null}
+          <Save className="size-4" aria-hidden="true" />
+          {t(typedKeys ? 'keyScope.replaceAction' : 'accessKeysPage.actions.replace')}
+        </Button>
+      </DrawerScaffoldFooter>
+    </DrawerScaffoldForm>
   )
 }
 
@@ -900,6 +1018,7 @@ export function AccessKeysWorkbenchPage() {
   const { t } = useTranslation()
   const workbench = useAccessKeyWorkbench()
   const [search, setSearch] = useState('')
+  const [keyType, setKeyType] = useState('all')
   const [selectedKeyId, setSelectedKeyId] = useState<string | null>(null)
   const [selectedKeyIds, setSelectedKeyIds] = useState<Set<string>>(() => new Set())
   const [detailMode, setDetailMode] = useState<DetailMode>('detail')
@@ -909,28 +1028,31 @@ export function AccessKeysWorkbenchPage() {
   const [confirmation, setConfirmation] = useState<PendingAccessKeyConfirmation | null>(null)
 
   const resources = workbench.snapshot?.resources ?? []
+  const typedKeys = resources.some((item) => item.keyType)
   const users = workbench.users
   const channelGroups = workbench.groups?.channelGroups ?? []
   const modelGroups = workbench.groups?.modelGroups ?? []
   const filteredResources = useMemo(() => {
     const normalizedSearch = search.trim().toLowerCase()
-    if (!normalizedSearch) return resources
-
-    return resources.filter((resource) =>
-      [
-        resource.value,
-        resource.maskedValue,
-        resource.identifier ?? '',
-        resource.displayName ?? '',
-        resource.prefix,
-        resource.suffix,
-        String(resource.index),
-        userLabel(users, resource.userId) ?? '',
-        groupListLabel(channelGroups, resource.channelGroupIds, ''),
-        groupListLabel(modelGroups, resource.modelGroupIds, ''),
-      ].some((value) => value.toLowerCase().includes(normalizedSearch)),
+    return resources.filter(
+      (resource) =>
+        (keyType === 'all' || resource.keyType === keyType) &&
+        [
+          resource.authId ?? '',
+          resource.keyType ?? '',
+          resource.value,
+          resource.maskedValue,
+          resource.identifier ?? '',
+          resource.displayName ?? '',
+          resource.prefix,
+          resource.suffix,
+          String(resource.index),
+          userLabel(users, resource.userId) ?? '',
+          groupListLabel(channelGroups, resource.channelGroupIds, ''),
+          groupListLabel(modelGroups, resource.modelGroupIds, ''),
+        ].some((value) => value.toLowerCase().includes(normalizedSearch)),
     )
-  }, [channelGroups, modelGroups, resources, search, users])
+  }, [channelGroups, modelGroups, resources, search, users, keyType])
   const selectedResource =
     filteredResources.find((resource) => resource.id === selectedKeyId) ??
     resources.find((resource) => resource.id === selectedKeyId) ??
@@ -945,7 +1067,9 @@ export function AccessKeysWorkbenchPage() {
   }, [resources, selectedKeyId])
 
   useEffect(() => {
-    const resourceIds = new Set(resources.map((resource) => resource.id))
+    const resourceIds = new Set(
+      filteredResources.filter((r) => !r.privateKey).map((resource) => resource.id),
+    )
     setSelectedKeyIds((current) => {
       const nextSelection = new Set(
         Array.from(current).filter((resourceId) => resourceIds.has(resourceId)),
@@ -953,7 +1077,7 @@ export function AccessKeysWorkbenchPage() {
 
       return nextSelection.size === current.size ? current : nextSelection
     })
-  }, [resources])
+  }, [filteredResources])
 
   if (workbench.checking || (workbench.connected && !workbench.capabilityReady)) {
     return <AccessKeysLoadingState />
@@ -975,20 +1099,20 @@ export function AccessKeysWorkbenchPage() {
 
   const handleCopy = async (resource: AccessKeyResource) => {
     try {
-      await copyToClipboard(resource.value)
+      await navigator.clipboard.writeText(resource.value)
       toast.success(t('accessKeysPage.toast.copied'))
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : String(error))
+    } catch {
+      toast.error(t('pool.copyFailed'))
     }
   }
 
   const handleCopyIdentifier = async (resource: AccessKeyResource) => {
     if (!resource.identifier) return
     try {
-      await copyToClipboard(resource.identifier)
+      await navigator.clipboard.writeText(resource.identifier)
       toast.success(t('accessKeysPage.toast.identifierCopied'))
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : String(error))
+    } catch {
+      toast.error(t('pool.copyFailed'))
     }
   }
 
@@ -1046,13 +1170,12 @@ export function AccessKeysWorkbenchPage() {
   }
 
   const handleToggleAll = () => {
+    const deletable = filteredResources.filter((resource) => !resource.privateKey)
     setSelectedKeyIds((current) => {
-      const everyFilteredKeySelected = filteredResources.every((resource) =>
-        current.has(resource.id),
-      )
+      const everyFilteredKeySelected = deletable.every((resource) => current.has(resource.id))
       const nextSelection = new Set(current)
 
-      for (const resource of filteredResources) {
+      for (const resource of deletable) {
         if (everyFilteredKeySelected) {
           nextSelection.delete(resource.id)
         } else {
@@ -1065,7 +1188,9 @@ export function AccessKeysWorkbenchPage() {
   }
 
   const handleBulkDelete = () => {
-    const selectedResources = resources.filter((resource) => selectedKeyIds.has(resource.id))
+    const selectedResources = filteredResources.filter(
+      (resource) => !resource.privateKey && selectedKeyIds.has(resource.id),
+    )
     if (selectedResources.length === 0) return
 
     setConfirmation({ type: 'bulkDelete', resources: selectedResources })
@@ -1134,9 +1259,9 @@ export function AccessKeysWorkbenchPage() {
   const confirmationCopy =
     confirmation?.type === 'replace'
       ? {
-          title: t('accessKeysPage.replace.title'),
-          description: t('accessKeysPage.replace.confirm'),
-          action: t('accessKeysPage.actions.replace'),
+          title: t(typedKeys ? 'keyScope.replaceAction' : 'accessKeysPage.replace.title'),
+          description: t(typedKeys ? 'keyScope.replace' : 'accessKeysPage.replace.confirm'),
+          action: t(typedKeys ? 'keyScope.replaceAction' : 'accessKeysPage.actions.replace'),
         }
       : confirmation?.type === 'delete'
         ? {
@@ -1224,8 +1349,26 @@ export function AccessKeysWorkbenchPage() {
                 }}
               >
                 <Save className="size-4" aria-hidden="true" />
-                {t('accessKeysPage.actions.replace')}
+                {t(typedKeys ? 'keyScope.replaceAction' : 'accessKeysPage.actions.replace')}
               </Button>
+              {typedKeys && (
+                <Select value={keyType} onValueChange={setKeyType}>
+                  <SelectTrigger
+                    size="md"
+                    className="w-full sm:w-48"
+                    aria-label={t('keyScope.type')}
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {['all', 'public', 'dedicated', 'private_pool'].map((type) => (
+                      <SelectItem value={type} key={type}>
+                        {t(`keyScope.${type}`)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
               <div className="relative min-w-0 sm:w-72">
                 <Search
                   className="text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2"
@@ -1301,11 +1444,11 @@ export function AccessKeysWorkbenchPage() {
       </TableSurface>
 
       <Sheet open={detailSheetOpen} onOpenChange={setDetailSheetOpen}>
-        <SheetContent className="w-full overflow-y-auto p-0 sm:max-w-xl">
-          <SheetHeader className="border-b p-5">
+        <DrawerScaffoldContent closeLabel={t('close')} className="sm:max-w-xl">
+          <DrawerScaffoldHeader>
             <SheetTitle>{detailSheetTitle}</SheetTitle>
             <SheetDescription>{detailSheetDescription}</SheetDescription>
-          </SheetHeader>
+          </DrawerScaffoldHeader>
           <AccessKeyDetailContent
             mode={detailMode}
             resource={selectedResource}
@@ -1328,7 +1471,7 @@ export function AccessKeysWorkbenchPage() {
             onDelete={() => handleDelete(selectedResource)}
             onCopy={handleCopy}
           />
-        </SheetContent>
+        </DrawerScaffoldContent>
       </Sheet>
 
       <Sheet
@@ -1338,11 +1481,15 @@ export function AccessKeysWorkbenchPage() {
           if (!open) setReplaceSnapshot(null)
         }}
       >
-        <SheetContent className="w-full overflow-y-auto p-0 sm:max-w-xl">
-          <SheetHeader className="border-b p-5">
-            <SheetTitle>{t('accessKeysPage.replace.title')}</SheetTitle>
-            <SheetDescription>{t('accessKeysPage.replace.description')}</SheetDescription>
-          </SheetHeader>
+        <DrawerScaffoldContent closeLabel={t('close')} className="sm:max-w-xl">
+          <DrawerScaffoldHeader>
+            <SheetTitle>
+              {t(typedKeys ? 'keyScope.replaceAction' : 'accessKeysPage.replace.title')}
+            </SheetTitle>
+            <SheetDescription>
+              {t(typedKeys ? 'keyScope.replaceDescription' : 'accessKeysPage.replace.description')}
+            </SheetDescription>
+          </DrawerScaffoldHeader>
           <ReplaceAccessKeysContent
             resources={replaceSnapshot?.resources ?? resources}
             mutating={workbench.mutating}
@@ -1352,7 +1499,7 @@ export function AccessKeysWorkbenchPage() {
             }}
             onReplace={handleReplace}
           />
-        </SheetContent>
+        </DrawerScaffoldContent>
       </Sheet>
 
       <AlertDialog

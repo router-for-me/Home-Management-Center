@@ -59,9 +59,7 @@ function mergeCatalogs(
     return { ...granted, accessible: true }
   })
 
-  // The accessible set should be a subset of the public one. If a server ever
-  // disagrees, the models the user can actually call are the ones that must not
-  // go missing.
+  // Private credentials can grant models absent from the public catalog.
   for (const remaining of accessibleIndex.values()) {
     merged.push({ ...remaining, accessible: true })
   }
@@ -73,6 +71,7 @@ export function useUserModelCatalog() {
   const status = useUserSessionStore((state) => state.status)
   const baseUrl = useUserSessionStore((state) => state.baseUrl)
   const token = useUserSessionStore((state) => state.token)
+  const version = useUserSessionStore((state) => state.sessionVersion)
   const authenticated = status === 'authenticated' && Boolean(token)
 
   const capabilitiesQuery = useUserCapabilities()
@@ -96,7 +95,8 @@ export function useUserModelCatalog() {
   })
 
   const accessibleQuery = useQuery({
-    queryKey: ['user-models-accessible', baseUrl, token],
+    queryKey: ['user-models-accessible', baseUrl, version],
+    gcTime: 0,
     enabled: capabilitiesResolved && catalogSupported && authenticated,
     queryFn: () => fetchAccessibleUserModels({ baseUrl, token: token ?? '' }),
     staleTime: 60_000,

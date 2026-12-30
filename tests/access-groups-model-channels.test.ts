@@ -4,6 +4,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import {
   createAccessGroupDetail,
   fetchAccessGroupsSnapshot,
+  updateAccessGroupDetail,
 } from '@/lib/api/management/access-groups'
 import { probeManagementRuntime } from '@/lib/api/management/probe'
 
@@ -96,6 +97,36 @@ describe('access group model channel bindings', () => {
       method: 'post',
       body: { channel_group_id: 7, auth_id: 'auth-1' },
     })
+  })
+
+  test('explicit inheritance clears a removed model channel only when Home confirms the change', async () => {
+    const detail = {
+      id: 37,
+      model_group_id: 5,
+      model_id: 'model-id',
+      channels: [],
+      channels_removed: true,
+    }
+    let writes = 0
+    axios.defaults.adapter = async (config) => {
+      if (config.url === '/model-group-details') {
+        return response(config, { model_group_details: [detail] })
+      }
+      if (config.method === 'patch') {
+        writes++
+        expect(config.url).toBe('/model-group-details/37')
+        expect(JSON.parse(config.data)).toEqual({ channels: [] })
+        return response(config, { model_group_detail: detail })
+      }
+      return response(config, {})
+    }
+    const [row] = (await fetchAccessGroupsSnapshot(session)).modelGroupDetails
+    expect(row).toMatchObject({ channels: [], channelsRemoved: true })
+    const change = { detail: row!, targetId: detail.model_id, channels: [] }
+    await expect(updateAccessGroupDetail(session, change)).rejects.toThrow('binding_not_confirmed')
+    detail.channels_removed = false
+    expect(await updateAccessGroupDetail(session, change)).toMatchObject({ channelsRemoved: false })
+    expect(writes).toBe(2)
   })
 
   test('reads the declared model_channel_bindings capability bit', async () => {

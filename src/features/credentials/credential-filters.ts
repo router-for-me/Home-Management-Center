@@ -5,12 +5,14 @@ import {
   isQuotaAttentionEntry,
 } from '@/features/upstream/upstream-quota-model'
 import {
+  type CredentialFilters,
   type CredentialResource,
   type CredentialStatusFilter,
   supportsCredentialWebsockets,
 } from '@/lib/api/management/credentials'
 
 export type CredentialFilterState = {
+  scope?: CredentialFilters
   search: string
   statusFilter: CredentialStatusFilter
   providerFilter: string
@@ -28,6 +30,7 @@ export function isCredentialWebsocketEnabled(resource: CredentialResource) {
 }
 
 export function hasCredentialFilters({
+  scope,
   search,
   statusFilter,
   providerFilter,
@@ -36,6 +39,7 @@ export function hasCredentialFilters({
   websocketOnly,
 }: CredentialFilterState) {
   return (
+    !!(scope?.ownership || scope?.userId || scope?.proxyId) ||
     search.trim().length > 0 ||
     statusFilter !== 'all' ||
     providerFilter !== 'all' ||
@@ -48,6 +52,7 @@ export function filterCredentialResources(
   resources: CredentialResource[],
   quotaMap: Map<string, UpstreamQuotaEntry>,
   {
+    scope,
     search,
     statusFilter,
     providerFilter,
@@ -59,10 +64,21 @@ export function filterCredentialResources(
   const normalizedSearch = search.trim().toLowerCase()
 
   return resources.filter((resource) => {
-    if (statusFilter === 'active' && (resource.disabled || resource.unavailable)) return false
-    if (statusFilter === 'disabled' && !resource.disabled) return false
+    if (scope?.ownership && resource.ownership !== scope.ownership) return false
+    if (scope?.userId && resource.userId !== scope.userId) return false
+    if (scope?.proxyId && resource.effectiveProxyId !== scope.proxyId) return false
+    if (resource.ownership && statusFilter !== 'all' && statusFilter !== 'unavailable') {
+      if (resource.status !== statusFilter) return false
+    } else {
+      if (statusFilter === 'active' && (resource.disabled || resource.unavailable)) return false
+      if (statusFilter === 'disabled' && !resource.disabled) return false
+    }
     if (statusFilter === 'unavailable' && !resource.unavailable) return false
-    if (providerFilter !== 'all' && resource.provider !== providerFilter) return false
+    if (
+      providerFilter !== 'all' &&
+      resource.provider.toLowerCase() !== providerFilter.toLowerCase()
+    )
+      return false
     if (quotaAvailable && attentionOnly) {
       const entry = findUpstreamQuotaEntry(quotaMap, resource)
       if (!entry || !isQuotaAttentionEntry(entry)) return false
@@ -79,6 +95,10 @@ export function filterCredentialResources(
       resource.provider,
       resource.type,
       resource.note,
+      resource.username,
+      resource.proxyName,
+      resource.effectiveProxyId,
+      resource.identifier,
     ]
       .filter(Boolean)
       .some((value) => value?.toLowerCase().includes(normalizedSearch))

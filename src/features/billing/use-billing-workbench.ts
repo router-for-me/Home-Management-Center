@@ -258,7 +258,8 @@ export function useBillingWorkbench(
     onSuccess: publishSettings,
     onError: (error) => {
       if (error instanceof BillingSettingsUnconfirmed) return publishSettings(error.current)
-      return queryClient.invalidateQueries({ queryKey: billingSettingsQueryKey })
+      // The settings query is disabled during writes. Wait for a fresh read before allowing a retry.
+      return billingSettingsQuery.refetch()
     },
   })
 
@@ -366,6 +367,7 @@ export function useBillingWorkbench(
       session.baseUrl,
       connectedAt,
       billingSettingsQuery.data?.allowUnpricedModels,
+      billingSettingsQuery.data?.chargePrivateCredentials,
       dispatchSupport,
     ]),
     billingSettings: billingSettingsQuery.data ?? null,

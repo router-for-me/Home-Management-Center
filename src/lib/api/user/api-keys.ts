@@ -100,7 +100,9 @@ export async function fetchUserApiKeys(
 
   try {
     const response = await client.get<unknown>('/api-keys')
-    return readArrayRecords(response.data).map(normalizeApiKey)
+    return readArrayRecords(response.data)
+      .filter((record) => record.key_type === undefined || record.key_type === 'public')
+      .map(normalizeApiKey)
   } catch (error) {
     throw toUserApiError(error)
   }

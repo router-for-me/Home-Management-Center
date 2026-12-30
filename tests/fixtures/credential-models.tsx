@@ -167,6 +167,27 @@ async function selectModel(id: string) {
 }
 
 const candidates = [model('model-a'), model('model-b')]
+await render(drawer(resource('private', { ownership: 'private' }), [], candidates))
+const privateForm = browser.document.querySelector('#credential-metadata-form')
+assert.ok(privateForm)
+assert.equal(privateForm.querySelectorAll('[role="switch"]').length, 1)
+assert.equal(
+  privateForm.querySelector('[role="switch"]')?.getAttribute('aria-label'),
+  en.common.upstreamPage.drawer.metadata.enableTitle,
+)
+assert.equal(
+  privateForm.querySelectorAll('textarea, [role="combobox"], input:not([type="checkbox"])').length,
+  0,
+)
+for (const label of [
+  'websockets',
+  'coolingSchedule',
+  'headersSection',
+  'customFieldsSection',
+  'excludedModels',
+] as const)
+  assert.ok(!privateForm.textContent.includes(en.common.credentialsPage.form[label]))
+
 await render(
   drawer(resource('A', { excluded_models: ['model-a'] }), [model('team/alias')], candidates),
 )

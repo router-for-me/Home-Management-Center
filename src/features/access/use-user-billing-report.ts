@@ -63,6 +63,10 @@ export function useUserBillingReport(
         ...rangeOverview,
         overview: {
           ...rangeOverview.overview,
+          todayUsage: todayOverview.overview.totalUsageAmount,
+          monthUsage: monthOverview.overview.totalUsageAmount,
+          todayDebited: todayOverview.overview.debitedAmount,
+          monthDebited: monthOverview.overview.debitedAmount,
           todaySpend: todayOverview.overview.todaySpend,
           monthSpend: monthOverview.overview.monthSpend,
         },

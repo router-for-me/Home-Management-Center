@@ -3,7 +3,13 @@ import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 const fixture = fileURLToPath(new URL('../fixtures/billing-sheets.tsx', import.meta.url))
-for (const scenario of ['cache-preference', 'stale-preview', 'apply-recovery', 'charge-snapshot']) {
+for (const scenario of [
+  'cache-preference',
+  'stale-preview',
+  'apply-recovery',
+  'charge-snapshot',
+  'charge-metering',
+]) {
   test(`billing sheets: ${scenario}`, () => {
     const result = spawnSync(process.execPath, [fixture, scenario], {
       encoding: 'utf8',
