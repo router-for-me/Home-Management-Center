@@ -46,6 +46,7 @@ export function useUserWorkspace() {
   const status = useUserSessionStore((state) => state.status)
   const baseUrl = useUserSessionStore((state) => state.baseUrl)
   const token = useUserSessionStore((state) => state.token)
+  const sessionVersion = useUserSessionStore((state) => state.sessionVersion)
   const user = useUserSessionStore((state) => state.user)
   const updateUser = useUserSessionStore((state) => state.updateUser)
   const replaceAuthenticatedSession = useUserSessionStore(
@@ -57,8 +58,8 @@ export function useUserWorkspace() {
     baseUrl,
     token: token ?? '',
   }
-  const apiKeysQueryKey = ['user-api-keys', baseUrl, token]
-  const userQueryKey = ['user-info', baseUrl, token]
+  const apiKeysQueryKey = ['user-api-keys', baseUrl, sessionVersion]
+  const userQueryKey = ['user-info', baseUrl, sessionVersion]
   const syncUser = (nextUser: UserAccount) => {
     const current = useUserSessionStore.getState()
     if (current.token !== session.token || current.baseUrl !== baseUrl) return
@@ -68,6 +69,7 @@ export function useUserWorkspace() {
 
   const userQuery = useQuery({
     queryKey: userQueryKey,
+    gcTime: 0,
     enabled: authenticated,
     queryFn: () => fetchUserMe(session),
     staleTime: 30_000,
@@ -76,34 +78,36 @@ export function useUserWorkspace() {
 
   const apiKeysQuery = useQuery({
     queryKey: apiKeysQueryKey,
+    gcTime: 0,
     enabled: authenticated,
     queryFn: () => fetchUserApiKeys(session),
   })
 
-  const invalidateApiKeys = () => queryClient.invalidateQueries({ queryKey: apiKeysQueryKey })
+  const invalidateApiKeys = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: apiKeysQueryKey }),
+      queryClient.invalidateQueries({ queryKey: ['user-models-accessible', baseUrl] }),
+    ])
 
   const createKeyMutation = useMutation({
+    gcTime: 0,
     mutationFn: (input: UserApiKeyInput) => createUserApiKey(session, input),
-    onSuccess: () => {
-      void invalidateApiKeys()
-    },
+    onSettled: invalidateApiKeys,
     onError: toError,
   })
 
   const updateKeyMutation = useMutation({
+    gcTime: 0,
     mutationFn: ({ resource, input }: { resource: UserApiKeyResource; input: UserApiKeyInput }) =>
       updateUserApiKey(session, resource, input),
-    onSuccess: () => {
-      void invalidateApiKeys()
-    },
+    onSettled: invalidateApiKeys,
     onError: toError,
   })
 
   const deleteKeyMutation = useMutation({
+    gcTime: 0,
     mutationFn: (resource: UserApiKeyResource) => deleteUserApiKey(session, resource),
-    onSuccess: () => {
-      void invalidateApiKeys()
-    },
+    onSettled: invalidateApiKeys,
     onError: toError,
   })
 
@@ -137,7 +141,10 @@ export function useUserWorkspace() {
       }
 
       replaceAuthenticatedSession(result.session)
-      queryClient.setQueryData(['user-info', baseUrl, result.session.token], result.session.user)
+      queryClient.setQueryData(
+        ['user-info', baseUrl, useUserSessionStore.getState().sessionVersion],
+        result.session.user,
+      )
       queryClient.removeQueries({ queryKey: userQueryKey, exact: true })
       queryClient.removeQueries({ queryKey: apiKeysQueryKey, exact: true })
     },

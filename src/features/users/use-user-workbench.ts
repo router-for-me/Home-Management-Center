@@ -236,6 +236,7 @@ function readSettledError(result: PromiseSettledResult<unknown>) {
 }
 
 export function useUserWorkbench({
+  proxyId,
   selectedUserId,
   loadCredentialCandidates,
   loadModelCandidates,
@@ -243,6 +244,7 @@ export function useUserWorkbench({
   showBoundCredentials,
 }: {
   selectedUserId: string | null
+  proxyId?: string
   loadCredentialCandidates: boolean
   loadModelCandidates: boolean
   loadPeriodLimits: boolean
@@ -293,6 +295,13 @@ export function useUserWorkbench({
         throw toUserApiError(error)
       }
     },
+  })
+
+  const proxyUsersQuery = useQuery({
+    queryKey: [...usersQueryKey, proxyId],
+    enabled: usersEnabled && Boolean(proxyId),
+    queryFn: () => fetchUsersSnapshot(session, proxyId),
+    retry: false,
   })
 
   const accessKeysQuery = useQuery({
@@ -436,6 +445,7 @@ export function useUserWorkbench({
 
   const invalidateUsers = async () => {
     await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['proxy-pools', session.baseUrl] }),
       queryClient.invalidateQueries({ queryKey: usersQueryKey }),
       queryClient.invalidateQueries({ queryKey: detailQueryKey }),
       queryClient.invalidateQueries({ queryKey: periodLimitsQueryKey }),
@@ -444,6 +454,9 @@ export function useUserWorkbench({
 
   const invalidateAccess = async () => {
     await Promise.all([
+      ...['management-credentials', 'proxy-pools', 'upstream-quota-snapshot'].map((key) =>
+        queryClient.invalidateQueries({ queryKey: [key, session.baseUrl, connectedAt] }),
+      ),
       queryClient.invalidateQueries({ queryKey: usersQueryKey }),
       queryClient.invalidateQueries({ queryKey: accessKeysQueryKey }),
       queryClient.invalidateQueries({ queryKey: groupsQueryKey }),
@@ -760,6 +773,7 @@ export function useUserWorkbench({
     capabilities,
     runtimeMode,
     users: usersQuery.data?.resources ?? [],
+    proxyUsersQuery,
     accessKeys: accessKeysQuery.data?.resources ?? [],
     groups: groupsQuery.data ?? null,
     boundCredentials: boundCredentialsQuery.isError
@@ -806,6 +820,7 @@ export function useUserWorkbench({
     selectedUserErrorMessage: detailQuery.error ? toError(detailQuery.error).message : null,
     refetch: () => {
       void usersQuery.refetch()
+      if (proxyId) void proxyUsersQuery.refetch()
       void accessKeysQuery.refetch()
       if (accessGroupsEnabled) void groupsQuery.refetch()
       if (boundCredentialsEnabled) void boundCredentialsQuery.refetch()

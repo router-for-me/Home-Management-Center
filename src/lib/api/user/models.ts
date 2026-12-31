@@ -18,7 +18,7 @@ export type UserModelPricingStatus = 'published' | 'unpublished'
 
 export type UserModelAvailabilityStatus = 'observed' | 'insufficient_data'
 
-export type UserModelAccessReason = 'unrestricted' | 'model_groups' | 'no_api_keys'
+export type UserModelAccessReason = 'unrestricted' | 'model_groups' | 'credentials' | 'no_api_keys'
 
 export type UserModelModalities = {
   status: UserModelModalityStatus
@@ -426,7 +426,10 @@ function normalizeAccess(value: unknown): UserModelAccess | null {
     restricted: readBoolean(value, ['restricted']),
     apiKeyCount: readNumber(value, ['api_key_count', 'apiKeyCount']) ?? 0,
     reason:
-      reason === 'unrestricted' || reason === 'model_groups' || reason === 'no_api_keys'
+      reason === 'unrestricted' ||
+      reason === 'model_groups' ||
+      reason === 'credentials' ||
+      reason === 'no_api_keys'
         ? reason
         : 'unrestricted',
   }

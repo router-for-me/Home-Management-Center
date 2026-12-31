@@ -8,6 +8,7 @@ import {
   refreshCredentialTokens,
 } from '@/lib/api/management/credential-actions'
 import {
+  type CredentialFilters,
   type CredentialInFlightDetail,
   type CredentialInFlightRequest,
   type CredentialMetadataPatch,
@@ -101,7 +102,7 @@ export function flattenCredentialInFlightRequests(pages: CredentialInFlightDetai
   return pages.flatMap((page) => page.requests)
 }
 
-export function useCredentialWorkbench() {
+export function useCredentialWorkbench(requested: CredentialFilters = {}) {
   const queryClient = useQueryClient()
   const { session, connected, checking, connectedAt } = useManagementSession()
   const standalone = useCapabilityStore((s) => s.runtimeMode === 'cpa')
@@ -124,6 +125,16 @@ export function useCredentialWorkbench() {
         throw toCredentialApiError(error)
       }
     },
+  })
+
+  // Keep the full snapshot for filter choices, counts and cross-page links.
+  const supportsScope = !standalone && !!query.data?.resources.some((item) => item.ownership)
+  const filters = supportsScope && Object.values(requested).some(Boolean) ? requested : undefined
+  const scopedQuery = useQuery({
+    queryKey: [...queryKey, filters],
+    enabled: connected && Boolean(session.managementKey && filters),
+    queryFn: () => fetchCredentialSnapshot(session, filters),
+    retry: false,
   })
 
   const oauthPluginQuery = useQuery({
@@ -176,6 +187,15 @@ export function useCredentialWorkbench() {
   const invalidate = async () => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey }),
+      ...[
+        'management-users',
+        'management-user-detail',
+        'management-access-keys',
+        'proxy-pools',
+        'credential-proxy',
+      ].map((key) =>
+        queryClient.invalidateQueries({ queryKey: [key, session.baseUrl, connectedAt] }),
+      ),
       queryClient.invalidateQueries({
         queryKey: ['credential-model-states', session.baseUrl, connectedAt],
       }),
@@ -241,7 +261,22 @@ export function useCredentialWorkbench() {
 
   const refreshMutation = useMutation({
     mutationKey: ['manual-credential-refresh', session.baseUrl, connectedAt],
-    mutationFn: (target: RefreshTarget) => refreshCredentialTokens(session, target),
+    mutationFn: async (target: RefreshTarget | RefreshTarget[]) => {
+      if (!Array.isArray(target)) return refreshCredentialTokens(session, target)
+      // Search, quota and WebSocket filters have no server equivalent. Never widen them to all.
+      const results = []
+      for (const entry of target) {
+        if ('all' in entry) continue
+        const id = entry.id ?? ('auth_index' in entry ? entry.auth_index : entry.name) ?? ''
+        try {
+          await refreshCredentialTokens(session, entry)
+          results.push({ id, success: true })
+        } catch {
+          results.push({ id, success: false })
+        }
+      }
+      return results
+    },
     retry: false,
     gcTime: 0,
     onSettled: () =>
@@ -280,37 +315,37 @@ export function useCredentialWorkbench() {
     onSuccess: invalidate,
   })
 
-  const bulkStatusMutation = useMutation({
+  const bulkMutation = useMutation({
     mutationFn: async ({
       resources,
-      disabled,
+      action,
     }: {
       resources: CredentialResource[]
-      disabled: boolean
+      action: 'enable' | 'disable' | 'delete'
     }) => {
-      try {
-        await Promise.all(
-          resources.map((resource) => updateCredentialStatus(session, resource, disabled)),
-        )
-      } catch (error) {
-        throw toCredentialApiError(error)
-      }
+      const failed = new Set<string>()
+      // Each write targets one stable ID. Keep large selections off the browser's request queue.
+      const pending = resources.values()
+      await Promise.all(
+        Array.from({ length: Math.min(4, resources.length) }, async () => {
+          for (const resource of pending) {
+            try {
+              if (action === 'delete') await deleteCredentialResource(session, resource)
+              else await updateCredentialStatus(session, resource, action === 'disable')
+            } catch {
+              failed.add(resource.id)
+            }
+          }
+        }),
+      )
+      return failed
     },
-    onSuccess: invalidate,
-  })
-
-  const bulkDeleteMutation = useMutation({
-    mutationFn: async (resources: CredentialResource[]) => {
-      try {
-        await Promise.all(resources.map((resource) => deleteCredentialResource(session, resource)))
-      } catch (error) {
-        throw toCredentialApiError(error)
-      }
-    },
-    onSuccess: invalidate,
+    retry: false,
+    onSettled: invalidate,
   })
 
   const downloadMutation = useMutation({
+    gcTime: 0,
     mutationFn: async (resource: CredentialResource) => {
       try {
         return await downloadCredentialResource(session, resource)
@@ -373,8 +408,13 @@ export function useCredentialWorkbench() {
       ? (oauthPluginQuery.error?.message ?? null)
       : null,
     snapshot: query.data,
+    supportsScope,
+    filters,
+    scopePending: !!filters && scopedQuery.isPending,
+    scopeError: !!filters && scopedQuery.isError,
+    scopedResources: filters ? scopedQuery.data?.resources : query.data?.resources,
     isPending: query.isPending,
-    isFetching: query.isFetching,
+    isFetching: query.isFetching || (!!filters && scopedQuery.isFetching),
     isError: query.isError,
     errorMessage: query.error?.message ?? null,
     inFlightSnapshot: inFlightQuery.data ?? null,
@@ -387,6 +427,7 @@ export function useCredentialWorkbench() {
     inFlightErrorMessage: inFlightQuery.error?.message ?? null,
     refetch: () => {
       void query.refetch()
+      if (filters) void scopedQuery.refetch()
     },
     updateStatus: statusMutation.mutateAsync,
     updateMetadata: metadataMutation.mutateAsync,
@@ -396,8 +437,7 @@ export function useCredentialWorkbench() {
     cancelOAuth: cancelOAuthMutation.mutateAsync,
     clearCooldown: clearCooldownMutation.mutateAsync,
     deleteCredential: deleteMutation.mutateAsync,
-    bulkUpdateStatus: bulkStatusMutation.mutateAsync,
-    bulkDeleteCredentials: bulkDeleteMutation.mutateAsync,
+    bulkChange: bulkMutation.mutateAsync,
     uploadCredential: async (file: File, onProgress?: (progress: number) => void) => {
       try {
         return await uploadCredentialFile(session, file, onProgress)
@@ -422,8 +462,7 @@ export function useCredentialWorkbench() {
       metadataMutation.isPending ||
       clearCooldownMutation.isPending ||
       deleteMutation.isPending ||
-      bulkStatusMutation.isPending ||
-      bulkDeleteMutation.isPending ||
+      bulkMutation.isPending ||
       downloadMutation.isPending ||
       oauthMutation.isPending ||
       oauthStatusMutation.isPending ||
@@ -552,6 +591,7 @@ export function useCredentialRawMetadata(resource: CredentialResource | null, en
       Boolean(session.managementKey) &&
       enabled &&
       Boolean(resource) &&
+      resource?.ownership !== 'private' &&
       !resource?.runtimeOnly,
     queryFn: async () => {
       if (!resource) return {}

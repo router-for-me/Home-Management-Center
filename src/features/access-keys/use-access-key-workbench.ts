@@ -177,7 +177,7 @@ export function useAccessKeyWorkbench() {
         throw toAccessKeyApiError(error)
       }
     },
-    onSuccess: invalidate,
+    onSettled: invalidate,
   })
 
   return {

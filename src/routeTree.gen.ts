@@ -10,29 +10,29 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
-import { Route as UserWorkspaceRouteImport } from './routes/user.workspace'
-import { Route as UserVerifyEmailRouteImport } from './routes/user.verify-email'
-import { Route as UserResetPasswordRouteImport } from './routes/user.reset-password'
-import { Route as UserRegisterRouteImport } from './routes/user.register'
-import { Route as UserModelsRouteImport } from './routes/user.models'
-import { Route as UserLoginRouteImport } from './routes/user.login'
-import { Route as UserForgotPasswordRouteImport } from './routes/user.forgot-password'
-import { Route as AdminUsersRouteImport } from './routes/admin.users'
-import { Route as AdminUsageRouteImport } from './routes/admin.usage'
-import { Route as AdminUpstreamRouteImport } from './routes/admin.upstream'
-import { Route as AdminSystemNodesRouteImport } from './routes/admin.system-nodes'
-import { Route as AdminRequestEventsRouteImport } from './routes/admin.request-events'
-import { Route as AdminQuotaRouteImport } from './routes/admin.quota'
-import { Route as AdminProvidersRouteImport } from './routes/admin.providers'
-import { Route as AdminPluginsRouteImport } from './routes/admin.plugins'
-import { Route as AdminLogsRouteImport } from './routes/admin.logs'
-import { Route as AdminDiagnosticsRouteImport } from './routes/admin.diagnostics'
-import { Route as AdminDashboardRouteImport } from './routes/admin.dashboard'
-import { Route as AdminCredentialsRouteImport } from './routes/admin.credentials'
-import { Route as AdminConnectRouteImport } from './routes/admin.connect'
-import { Route as AdminConfigRouteImport } from './routes/admin.config'
-import { Route as AdminBillingRouteImport } from './routes/admin.billing'
 import { Route as AdminAccessKeysRouteImport } from './routes/admin.access-keys'
+import { Route as AdminBillingRouteImport } from './routes/admin.billing'
+import { Route as AdminConfigRouteImport } from './routes/admin.config'
+import { Route as AdminConnectRouteImport } from './routes/admin.connect'
+import { Route as AdminCredentialsRouteImport } from './routes/admin.credentials'
+import { Route as AdminDashboardRouteImport } from './routes/admin.dashboard'
+import { Route as AdminDiagnosticsRouteImport } from './routes/admin.diagnostics'
+import { Route as AdminLogsRouteImport } from './routes/admin.logs'
+import { Route as AdminPluginsRouteImport } from './routes/admin.plugins'
+import { Route as AdminProvidersRouteImport } from './routes/admin.providers'
+import { Route as AdminQuotaRouteImport } from './routes/admin.quota'
+import { Route as AdminRequestEventsRouteImport } from './routes/admin.request-events'
+import { Route as AdminSystemNodesRouteImport } from './routes/admin.system-nodes'
+import { Route as AdminUpstreamRouteImport } from './routes/admin.upstream'
+import { Route as AdminUsageRouteImport } from './routes/admin.usage'
+import { Route as AdminUsersRouteImport } from './routes/admin.users'
+import { Route as UserForgotPasswordRouteImport } from './routes/user.forgot-password'
+import { Route as UserLoginRouteImport } from './routes/user.login'
+import { Route as UserModelsRouteImport } from './routes/user.models'
+import { Route as UserRegisterRouteImport } from './routes/user.register'
+import { Route as UserResetPasswordRouteImport } from './routes/user.reset-password'
+import { Route as UserVerifyEmailRouteImport } from './routes/user.verify-email'
+import { Route as UserWorkspaceRouteImport } from './routes/user.workspace'
 import { Route as AdminSessionsSessionIdRouteImport } from './routes/admin.sessions.$sessionId'
 
 const IndexRoute = IndexRouteImport.update({
@@ -40,109 +40,9 @@ const IndexRoute = IndexRouteImport.update({
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
-const UserWorkspaceRoute = UserWorkspaceRouteImport.update({
-  id: '/user/workspace',
-  path: '/user/workspace',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const UserVerifyEmailRoute = UserVerifyEmailRouteImport.update({
-  id: '/user/verify-email',
-  path: '/user/verify-email',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const UserResetPasswordRoute = UserResetPasswordRouteImport.update({
-  id: '/user/reset-password',
-  path: '/user/reset-password',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const UserRegisterRoute = UserRegisterRouteImport.update({
-  id: '/user/register',
-  path: '/user/register',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const UserModelsRoute = UserModelsRouteImport.update({
-  id: '/user/models',
-  path: '/user/models',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const UserLoginRoute = UserLoginRouteImport.update({
-  id: '/user/login',
-  path: '/user/login',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const UserForgotPasswordRoute = UserForgotPasswordRouteImport.update({
-  id: '/user/forgot-password',
-  path: '/user/forgot-password',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AdminUsersRoute = AdminUsersRouteImport.update({
-  id: '/admin/users',
-  path: '/admin/users',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AdminUsageRoute = AdminUsageRouteImport.update({
-  id: '/admin/usage',
-  path: '/admin/usage',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AdminUpstreamRoute = AdminUpstreamRouteImport.update({
-  id: '/admin/upstream',
-  path: '/admin/upstream',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AdminSystemNodesRoute = AdminSystemNodesRouteImport.update({
-  id: '/admin/system-nodes',
-  path: '/admin/system-nodes',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AdminRequestEventsRoute = AdminRequestEventsRouteImport.update({
-  id: '/admin/request-events',
-  path: '/admin/request-events',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AdminQuotaRoute = AdminQuotaRouteImport.update({
-  id: '/admin/quota',
-  path: '/admin/quota',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AdminProvidersRoute = AdminProvidersRouteImport.update({
-  id: '/admin/providers',
-  path: '/admin/providers',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AdminPluginsRoute = AdminPluginsRouteImport.update({
-  id: '/admin/plugins',
-  path: '/admin/plugins',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AdminLogsRoute = AdminLogsRouteImport.update({
-  id: '/admin/logs',
-  path: '/admin/logs',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AdminDiagnosticsRoute = AdminDiagnosticsRouteImport.update({
-  id: '/admin/diagnostics',
-  path: '/admin/diagnostics',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AdminDashboardRoute = AdminDashboardRouteImport.update({
-  id: '/admin/dashboard',
-  path: '/admin/dashboard',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AdminCredentialsRoute = AdminCredentialsRouteImport.update({
-  id: '/admin/credentials',
-  path: '/admin/credentials',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AdminConnectRoute = AdminConnectRouteImport.update({
-  id: '/admin/connect',
-  path: '/admin/connect',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AdminConfigRoute = AdminConfigRouteImport.update({
-  id: '/admin/config',
-  path: '/admin/config',
+const AdminAccessKeysRoute = AdminAccessKeysRouteImport.update({
+  id: '/admin/access-keys',
+  path: '/admin/access-keys',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AdminBillingRoute = AdminBillingRouteImport.update({
@@ -150,9 +50,109 @@ const AdminBillingRoute = AdminBillingRouteImport.update({
   path: '/admin/billing',
   getParentRoute: () => rootRouteImport,
 } as any)
-const AdminAccessKeysRoute = AdminAccessKeysRouteImport.update({
-  id: '/admin/access-keys',
-  path: '/admin/access-keys',
+const AdminConfigRoute = AdminConfigRouteImport.update({
+  id: '/admin/config',
+  path: '/admin/config',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminConnectRoute = AdminConnectRouteImport.update({
+  id: '/admin/connect',
+  path: '/admin/connect',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminCredentialsRoute = AdminCredentialsRouteImport.update({
+  id: '/admin/credentials',
+  path: '/admin/credentials',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminDashboardRoute = AdminDashboardRouteImport.update({
+  id: '/admin/dashboard',
+  path: '/admin/dashboard',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminDiagnosticsRoute = AdminDiagnosticsRouteImport.update({
+  id: '/admin/diagnostics',
+  path: '/admin/diagnostics',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminLogsRoute = AdminLogsRouteImport.update({
+  id: '/admin/logs',
+  path: '/admin/logs',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminPluginsRoute = AdminPluginsRouteImport.update({
+  id: '/admin/plugins',
+  path: '/admin/plugins',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminProvidersRoute = AdminProvidersRouteImport.update({
+  id: '/admin/providers',
+  path: '/admin/providers',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminQuotaRoute = AdminQuotaRouteImport.update({
+  id: '/admin/quota',
+  path: '/admin/quota',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminRequestEventsRoute = AdminRequestEventsRouteImport.update({
+  id: '/admin/request-events',
+  path: '/admin/request-events',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminSystemNodesRoute = AdminSystemNodesRouteImport.update({
+  id: '/admin/system-nodes',
+  path: '/admin/system-nodes',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminUpstreamRoute = AdminUpstreamRouteImport.update({
+  id: '/admin/upstream',
+  path: '/admin/upstream',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminUsageRoute = AdminUsageRouteImport.update({
+  id: '/admin/usage',
+  path: '/admin/usage',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminUsersRoute = AdminUsersRouteImport.update({
+  id: '/admin/users',
+  path: '/admin/users',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const UserForgotPasswordRoute = UserForgotPasswordRouteImport.update({
+  id: '/user/forgot-password',
+  path: '/user/forgot-password',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const UserLoginRoute = UserLoginRouteImport.update({
+  id: '/user/login',
+  path: '/user/login',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const UserModelsRoute = UserModelsRouteImport.update({
+  id: '/user/models',
+  path: '/user/models',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const UserRegisterRoute = UserRegisterRouteImport.update({
+  id: '/user/register',
+  path: '/user/register',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const UserResetPasswordRoute = UserResetPasswordRouteImport.update({
+  id: '/user/reset-password',
+  path: '/user/reset-password',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const UserVerifyEmailRoute = UserVerifyEmailRouteImport.update({
+  id: '/user/verify-email',
+  path: '/user/verify-email',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const UserWorkspaceRoute = UserWorkspaceRouteImport.update({
+  id: '/user/workspace',
+  path: '/user/workspace',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AdminSessionsSessionIdRoute = AdminSessionsSessionIdRouteImport.update({
@@ -364,151 +364,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/user/workspace': {
-      id: '/user/workspace'
-      path: '/user/workspace'
-      fullPath: '/user/workspace'
-      preLoaderRoute: typeof UserWorkspaceRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/user/verify-email': {
-      id: '/user/verify-email'
-      path: '/user/verify-email'
-      fullPath: '/user/verify-email'
-      preLoaderRoute: typeof UserVerifyEmailRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/user/reset-password': {
-      id: '/user/reset-password'
-      path: '/user/reset-password'
-      fullPath: '/user/reset-password'
-      preLoaderRoute: typeof UserResetPasswordRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/user/register': {
-      id: '/user/register'
-      path: '/user/register'
-      fullPath: '/user/register'
-      preLoaderRoute: typeof UserRegisterRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/user/models': {
-      id: '/user/models'
-      path: '/user/models'
-      fullPath: '/user/models'
-      preLoaderRoute: typeof UserModelsRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/user/login': {
-      id: '/user/login'
-      path: '/user/login'
-      fullPath: '/user/login'
-      preLoaderRoute: typeof UserLoginRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/user/forgot-password': {
-      id: '/user/forgot-password'
-      path: '/user/forgot-password'
-      fullPath: '/user/forgot-password'
-      preLoaderRoute: typeof UserForgotPasswordRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/admin/users': {
-      id: '/admin/users'
-      path: '/admin/users'
-      fullPath: '/admin/users'
-      preLoaderRoute: typeof AdminUsersRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/admin/usage': {
-      id: '/admin/usage'
-      path: '/admin/usage'
-      fullPath: '/admin/usage'
-      preLoaderRoute: typeof AdminUsageRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/admin/upstream': {
-      id: '/admin/upstream'
-      path: '/admin/upstream'
-      fullPath: '/admin/upstream'
-      preLoaderRoute: typeof AdminUpstreamRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/admin/system-nodes': {
-      id: '/admin/system-nodes'
-      path: '/admin/system-nodes'
-      fullPath: '/admin/system-nodes'
-      preLoaderRoute: typeof AdminSystemNodesRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/admin/request-events': {
-      id: '/admin/request-events'
-      path: '/admin/request-events'
-      fullPath: '/admin/request-events'
-      preLoaderRoute: typeof AdminRequestEventsRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/admin/quota': {
-      id: '/admin/quota'
-      path: '/admin/quota'
-      fullPath: '/admin/quota'
-      preLoaderRoute: typeof AdminQuotaRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/admin/providers': {
-      id: '/admin/providers'
-      path: '/admin/providers'
-      fullPath: '/admin/providers'
-      preLoaderRoute: typeof AdminProvidersRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/admin/plugins': {
-      id: '/admin/plugins'
-      path: '/admin/plugins'
-      fullPath: '/admin/plugins'
-      preLoaderRoute: typeof AdminPluginsRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/admin/logs': {
-      id: '/admin/logs'
-      path: '/admin/logs'
-      fullPath: '/admin/logs'
-      preLoaderRoute: typeof AdminLogsRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/admin/diagnostics': {
-      id: '/admin/diagnostics'
-      path: '/admin/diagnostics'
-      fullPath: '/admin/diagnostics'
-      preLoaderRoute: typeof AdminDiagnosticsRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/admin/dashboard': {
-      id: '/admin/dashboard'
-      path: '/admin/dashboard'
-      fullPath: '/admin/dashboard'
-      preLoaderRoute: typeof AdminDashboardRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/admin/credentials': {
-      id: '/admin/credentials'
-      path: '/admin/credentials'
-      fullPath: '/admin/credentials'
-      preLoaderRoute: typeof AdminCredentialsRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/admin/connect': {
-      id: '/admin/connect'
-      path: '/admin/connect'
-      fullPath: '/admin/connect'
-      preLoaderRoute: typeof AdminConnectRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/admin/config': {
-      id: '/admin/config'
-      path: '/admin/config'
-      fullPath: '/admin/config'
-      preLoaderRoute: typeof AdminConfigRouteImport
+    '/admin/access-keys': {
+      id: '/admin/access-keys'
+      path: '/admin/access-keys'
+      fullPath: '/admin/access-keys'
+      preLoaderRoute: typeof AdminAccessKeysRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/admin/billing': {
@@ -518,11 +378,151 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminBillingRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/admin/access-keys': {
-      id: '/admin/access-keys'
-      path: '/admin/access-keys'
-      fullPath: '/admin/access-keys'
-      preLoaderRoute: typeof AdminAccessKeysRouteImport
+    '/admin/config': {
+      id: '/admin/config'
+      path: '/admin/config'
+      fullPath: '/admin/config'
+      preLoaderRoute: typeof AdminConfigRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin/connect': {
+      id: '/admin/connect'
+      path: '/admin/connect'
+      fullPath: '/admin/connect'
+      preLoaderRoute: typeof AdminConnectRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin/credentials': {
+      id: '/admin/credentials'
+      path: '/admin/credentials'
+      fullPath: '/admin/credentials'
+      preLoaderRoute: typeof AdminCredentialsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin/dashboard': {
+      id: '/admin/dashboard'
+      path: '/admin/dashboard'
+      fullPath: '/admin/dashboard'
+      preLoaderRoute: typeof AdminDashboardRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin/diagnostics': {
+      id: '/admin/diagnostics'
+      path: '/admin/diagnostics'
+      fullPath: '/admin/diagnostics'
+      preLoaderRoute: typeof AdminDiagnosticsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin/logs': {
+      id: '/admin/logs'
+      path: '/admin/logs'
+      fullPath: '/admin/logs'
+      preLoaderRoute: typeof AdminLogsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin/plugins': {
+      id: '/admin/plugins'
+      path: '/admin/plugins'
+      fullPath: '/admin/plugins'
+      preLoaderRoute: typeof AdminPluginsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin/providers': {
+      id: '/admin/providers'
+      path: '/admin/providers'
+      fullPath: '/admin/providers'
+      preLoaderRoute: typeof AdminProvidersRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin/quota': {
+      id: '/admin/quota'
+      path: '/admin/quota'
+      fullPath: '/admin/quota'
+      preLoaderRoute: typeof AdminQuotaRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin/request-events': {
+      id: '/admin/request-events'
+      path: '/admin/request-events'
+      fullPath: '/admin/request-events'
+      preLoaderRoute: typeof AdminRequestEventsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin/system-nodes': {
+      id: '/admin/system-nodes'
+      path: '/admin/system-nodes'
+      fullPath: '/admin/system-nodes'
+      preLoaderRoute: typeof AdminSystemNodesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin/upstream': {
+      id: '/admin/upstream'
+      path: '/admin/upstream'
+      fullPath: '/admin/upstream'
+      preLoaderRoute: typeof AdminUpstreamRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin/usage': {
+      id: '/admin/usage'
+      path: '/admin/usage'
+      fullPath: '/admin/usage'
+      preLoaderRoute: typeof AdminUsageRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin/users': {
+      id: '/admin/users'
+      path: '/admin/users'
+      fullPath: '/admin/users'
+      preLoaderRoute: typeof AdminUsersRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/user/forgot-password': {
+      id: '/user/forgot-password'
+      path: '/user/forgot-password'
+      fullPath: '/user/forgot-password'
+      preLoaderRoute: typeof UserForgotPasswordRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/user/login': {
+      id: '/user/login'
+      path: '/user/login'
+      fullPath: '/user/login'
+      preLoaderRoute: typeof UserLoginRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/user/models': {
+      id: '/user/models'
+      path: '/user/models'
+      fullPath: '/user/models'
+      preLoaderRoute: typeof UserModelsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/user/register': {
+      id: '/user/register'
+      path: '/user/register'
+      fullPath: '/user/register'
+      preLoaderRoute: typeof UserRegisterRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/user/reset-password': {
+      id: '/user/reset-password'
+      path: '/user/reset-password'
+      fullPath: '/user/reset-password'
+      preLoaderRoute: typeof UserResetPasswordRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/user/verify-email': {
+      id: '/user/verify-email'
+      path: '/user/verify-email'
+      fullPath: '/user/verify-email'
+      preLoaderRoute: typeof UserVerifyEmailRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/user/workspace': {
+      id: '/user/workspace'
+      path: '/user/workspace'
+      fullPath: '/user/workspace'
+      preLoaderRoute: typeof UserWorkspaceRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/admin/sessions/$sessionId': {

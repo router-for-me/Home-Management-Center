@@ -33,6 +33,8 @@ export type UserPeriodLimitsSummary = {
 }
 
 export type UserResource = {
+  disabled?: boolean
+  proxyBinding?: ReturnType<typeof readProxyBinding>
   billingMultiplier?: number | null
   id: string
   numericId: number | null
@@ -59,6 +61,7 @@ export type UserPeriodLimitsInput = {
 }
 
 export type UserFormInput = {
+  disabled?: boolean
   billingMultiplier?: number | null
   username: string
   password?: string
@@ -213,6 +216,30 @@ function normalizePeriodLimitsSummary(value: unknown): UserPeriodLimitsSummary |
   }
 }
 
+function readAssignment(record: UnknownRecord) {
+  const status = readString(record, ['status'])
+  return {
+    status:
+      status && ['preferred', 'bound', 'unbound', 'reserved', 'mixed'].includes(status)
+        ? status
+        : 'none',
+    proxyId: readString(record, ['proxy_id']),
+    proxyName: readString(record, ['proxy_name']),
+    credentialId: readString(record, ['credential_id']),
+    enabled: readBoolean(record, ['enabled']),
+    health: readString(record, ['health_status']),
+    reservedUntil: readString(record, ['reserved_until']),
+  }
+}
+
+function readProxyBinding(record: UnknownRecord) {
+  return {
+    ...readAssignment(record),
+    credentialCount: readNumber(record, ['credential_count']),
+    assignments: readArrayRecords(record.assignments).map(readAssignment),
+  }
+}
+
 function normalizeUser(record: UnknownRecord, index: number): UserResource {
   const numericId = readNumber(record, ['id', 'user_id', 'userId'])
   const id =
@@ -226,6 +253,10 @@ function normalizeUser(record: UnknownRecord, index: number): UserResource {
     id,
     numericId,
     username,
+    disabled: readBoolean(record, ['disabled']) ?? undefined,
+    proxyBinding: isRecord(record.proxy_binding)
+      ? readProxyBinding(record.proxy_binding)
+      : undefined,
     billingMultiplier:
       record.billing_multiplier === null
         ? null
@@ -263,6 +294,7 @@ function toUserPayload(input: UserFormInput) {
       ? {}
       : { billing_multiplier: input.billingMultiplier }),
     username: input.username.trim(),
+    disabled: input.disabled,
     password: input.password?.trim() || undefined,
     credits: input.credits,
     ...(periodLimits
@@ -308,9 +340,14 @@ function normalizeWindowStatus(record: UnknownRecord): UserPeriodWindowStatus | 
   }
 }
 
-export async function fetchUsersSnapshot(session: ManagementSessionInput): Promise<UsersSnapshot> {
+export async function fetchUsersSnapshot(
+  session: ManagementSessionInput,
+  proxyId?: string,
+): Promise<UsersSnapshot> {
   const client = createManagementClient(session)
-  const response = await client.get<unknown>('/users')
+  const response = await client.get<unknown>('/users', {
+    params: proxyId ? { proxy_id: proxyId } : undefined,
+  })
 
   return {
     fetchedAt: new Date().toISOString(),
@@ -401,6 +438,7 @@ function verifyMultiplier(data: unknown, input: UserFormInput) {
 export function userPatch(user: UserResource, input: UserFormInput) {
   const previous: UnknownRecord = toUserPayload({
     username: user.username,
+    disabled: user.disabled,
     credits: user.credits,
     billingMultiplier: user.billingMultiplier,
     periodLimits: user.periodLimits,

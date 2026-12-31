@@ -1,114 +1,130 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
+import { useManagementSession } from '@/features/observability/use-management-session'
+import { toManagementApiError } from '@/lib/api/management/client'
 import {
   type ProxyPoolInput,
   type ProxyPoolItem,
-  type ProxyPoolsApiError,
+  type ProxyPoolSettings,
+  type ProxyTarget,
   createProxyPool,
   deleteProxyPool,
+  fetchCredentialProxy,
   fetchProxyPools,
+  importProxies,
+  patchProxies,
+  setProxyAssignment,
+  testProxies,
   testProxyPool,
-  toProxyPoolsApiError,
   updateProxyPool,
 } from '@/lib/api/management/proxy-pools'
-import { useSessionStore } from '@/stores/session-store'
 
-function toError(error: unknown) {
-  if (error instanceof Error) return error
-  return new Error(String(error))
+function useProxyPools(enabled: boolean) {
+  const { session, connectedAt, connected } = useManagementSession()
+  return useQuery({
+    queryKey: ['proxy-pools', session.baseUrl, connectedAt],
+    enabled: enabled && connected && Boolean(session.managementKey),
+    queryFn: () => fetchProxyPools(session),
+    retry: false,
+  })
 }
 
-function toProxyPoolsError(error: Error | null): ProxyPoolsApiError | null {
-  if (!error) return null
-  return error
-}
-
-function useManagementSession() {
-  const baseUrl = useSessionStore((state) => state.baseUrl)
-  const managementKey = useSessionStore((state) => state.managementKey)
-  const connectedAt = useSessionStore((state) => state.connectedAt)
-  const status = useSessionStore((state) => state.status)
-
-  return {
-    session: {
-      baseUrl,
-      managementKey,
-    },
-    connectedAt,
-    ready: status === 'connected' && Boolean(managementKey),
-  }
-}
+export type ProxyPoolChange = { resource: ProxyPoolItem; action: 'enable' | 'disable' | 'delete' }
 
 export function useProxyPoolsWorkbench(enabled: boolean) {
   const queryClient = useQueryClient()
-  const { session, connectedAt, ready } = useManagementSession()
-  const queryKey = ['proxy-pools', session.baseUrl, connectedAt]
+  const { session } = useManagementSession()
+  const query = useProxyPools(enabled)
 
-  const query = useQuery({
-    queryKey,
-    enabled: enabled && ready,
-    queryFn: async () => {
-      try {
-        return await fetchProxyPools(session)
-      } catch (error) {
-        throw toProxyPoolsApiError(error)
-      }
-    },
+  const invalidate = () =>
+    Promise.all(
+      [
+        'proxy-pools',
+        'management-users',
+        'management-user-detail',
+        'management-credentials',
+        'credential-proxy',
+      ].map((key) => queryClient.invalidateQueries({ queryKey: [key, session.baseUrl] })),
+    )
+  const save = useMutation({
+    mutationFn: ({ resource, input }: { resource: ProxyPoolItem | null; input: ProxyPoolInput }) =>
+      resource ? updateProxyPool(session, resource, input) : createProxyPool(session, input),
+    onSettled: invalidate,
+    gcTime: 0,
   })
-
-  const invalidate = () => queryClient.invalidateQueries({ queryKey: ['proxy-pools'] })
-
-  const createMutation = useMutation({
-    mutationFn: (input: ProxyPoolInput) => createProxyPool(session, input),
-    onSuccess: () => {
-      void invalidate()
-    },
-    onError: toError,
+  const change = useMutation({
+    mutationFn: ({ resource, action }: ProxyPoolChange) =>
+      action === 'delete'
+        ? deleteProxyPool(session, resource)
+        : updateProxyPool(session, resource, { enabled: action === 'enable' }),
+    onSettled: invalidate,
+    gcTime: 0,
   })
-
-  const updateMutation = useMutation({
-    mutationFn: ({ resource, input }: { resource: ProxyPoolItem; input: ProxyPoolInput }) =>
-      updateProxyPool(session, resource, input),
-    onSuccess: () => {
-      void invalidate()
-    },
-    onError: toError,
+  const batch = useMutation({
+    mutationFn: ({ ids, settings }: { ids: string[]; settings: ProxyPoolSettings }) =>
+      patchProxies(session, ids, settings),
+    onSettled: invalidate,
   })
-
-  const deleteMutation = useMutation({
-    mutationFn: (resource: ProxyPoolItem) => deleteProxyPool(session, resource),
-    onSuccess: () => {
-      void invalidate()
-    },
-    onError: toError,
+  const upload = useMutation({
+    mutationFn: ({ lines, settings }: { lines: string[]; settings: ProxyPoolSettings }) =>
+      importProxies(session, lines, settings),
+    onSettled: invalidate,
+    gcTime: 0,
   })
-
-  const testMutation = useMutation({
-    mutationFn: (resource: ProxyPoolItem) => testProxyPool(session, resource),
-    onSuccess: () => {
-      void invalidate()
+  const test = useMutation({
+    mutationFn: async (items: ProxyPoolItem[]) => {
+      if (items.length === 1)
+        return [{ id: items[0].id, result: await testProxyPool(session, items[0]) }]
+      return testProxies(
+        session,
+        items.map((item) => item.id),
+      )
     },
-    onError: toError,
+    onSettled: invalidate,
+    gcTime: 0,
   })
-
-  const error = toProxyPoolsError(query.error ? toError(query.error) : null)
 
   return {
     items: query.data?.items ?? [],
-    fetchedAt: query.data?.fetchedAt ?? null,
+    stats: query.data?.stats ?? null,
     loading: query.isLoading,
     fetching: query.isFetching,
-    errorMessage: error?.message ?? null,
-    errorCode: error?.code,
+    error: query.error ? toManagementApiError(query.error) : null,
     refetch: query.refetch,
-    createProxyPool: createMutation.mutateAsync,
-    updateProxyPool: updateMutation.mutateAsync,
-    deleteProxyPool: deleteMutation.mutateAsync,
-    testProxyPool: testMutation.mutateAsync,
+    save,
+    change,
+    batch,
+    upload,
+    test,
     mutating:
-      createMutation.isPending ||
-      updateMutation.isPending ||
-      deleteMutation.isPending ||
-      testMutation.isPending,
+      save.isPending || change.isPending || batch.isPending || upload.isPending || test.isPending,
   }
+}
+
+export function useProxyAssignment(target: ProxyTarget) {
+  const { session, connected, connectedAt, runtimeMode } = useManagementSession()
+  const queryClient = useQueryClient()
+  const pools = useProxyPools(runtimeMode !== 'cpa')
+  const binding = useQuery({
+    queryKey: ['credential-proxy', session.baseUrl, connectedAt, target.id],
+    enabled: connected && target.kind === 'credential' && Boolean(pools.data?.stats),
+    queryFn: () => fetchCredentialProxy(session, target.id),
+    retry: false,
+  })
+  const mutation = useMutation({
+    mutationFn: (proxyId: string | null) => setProxyAssignment(session, target, proxyId),
+    // A reload failure can follow a committed change. Read back even on error.
+    onSettled: () =>
+      Promise.all(
+        [
+          'proxy-pools',
+          'credential-proxy',
+          'management-credentials',
+          'management-users',
+          'management-user-detail',
+          'upstream-quota-snapshot',
+        ].map((key) => queryClient.invalidateQueries({ queryKey: [key, session.baseUrl] })),
+      ),
+  })
+  return { pools, binding, mutation, standalone: runtimeMode === 'cpa' }
 }

@@ -63,20 +63,28 @@ export function AccessGroupBindingsTable({
       >
         <colgroup>
           <col className={targetColumnWidth} />
-          {showChannels && <col className="w-[26%]" />}
+          {showChannels && <col className="w-24 sm:w-[26%]" />}
           {showSecondaryTime ? <col className={timeColumnWidth} /> : null}
           <col className={canEdit ? 'table-action-column-2' : 'table-action-column-1'} />
         </colgroup>
         <TableHeader className={tableHeaderClassName}>
           <TableRow variant="static">
-            <TableHead>
+            <TableHead className="max-sm:px-1.5 max-sm:wrap-anywhere max-sm:whitespace-normal">
               {kind === 'channel'
                 ? t('usersPage.groups.credential')
                 : t('usersPage.groups.modelId')}
             </TableHead>
-            {showChannels ? <TableHead>{t('usersPage.groups.detailChannels')}</TableHead> : null}
+            {showChannels ? (
+              <TableHead className="max-sm:px-1.5 max-sm:wrap-anywhere max-sm:whitespace-normal">
+                {t('usersPage.groups.detailChannels')}
+              </TableHead>
+            ) : null}
             {showSecondaryTime ? <TableHead>{t('usersPage.list.updatedAt')}</TableHead> : null}
-            <TableHead className="text-right">{t('usersPage.list.actions')}</TableHead>
+            <TableHead className="text-right">
+              <span className={showSecondaryTime ? undefined : 'sr-only'}>
+                {t('usersPage.list.actions')}
+              </span>
+            </TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -91,8 +99,9 @@ export function AccessGroupBindingsTable({
             </TableRow>
           ) : (
             groupDetails.map((detail) => {
-              const channelsLabel =
-                detail.channels.length > 0
+              const channelsLabel = detail.channelsRemoved
+                ? t('keyScope.blocked')
+                : detail.channels.length > 0
                   ? groupListLabel(
                       channelGroups,
                       detail.channels,
@@ -102,7 +111,7 @@ export function AccessGroupBindingsTable({
 
               return (
                 <TableRow key={detail.id} variant="resource">
-                  <TableCell>
+                  <TableCell className="max-sm:px-1.5">
                     {kind === 'channel' ? (
                       <ScopeCredentialIdentity
                         authId={detail.targetId}
@@ -117,8 +126,18 @@ export function AccessGroupBindingsTable({
                     )}
                   </TableCell>
                   {showChannels ? (
-                    <TableCell className="text-muted-foreground truncate" title={channelsLabel}>
-                      {channelsLabel}
+                    <TableCell
+                      className={cn(
+                        'max-sm:px-1.5 max-sm:wrap-anywhere max-sm:whitespace-normal sm:truncate',
+                        detail.channelsRemoved ? 'text-destructive' : 'text-muted-foreground',
+                      )}
+                      title={
+                        detail.channelsRemoved
+                          ? t('usersPage.groups.detailChannelsRemoved')
+                          : channelsLabel
+                      }
+                    >
+                      <span className="max-sm:line-clamp-3">{channelsLabel}</span>
                     </TableCell>
                   ) : null}
                   {showSecondaryTime ? (

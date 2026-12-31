@@ -1,22 +1,16 @@
-import { type FormEvent, type ReactNode, useEffect, useState } from 'react'
+import { useRef, useState } from 'react'
 
-import { Copy, Loader2, Plus, RefreshCw, SlidersHorizontal, Trash2 } from 'lucide-react'
+import { Copy, Loader2, Plus, RefreshCw, SlidersHorizontal, Trash2, Upload } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import {
-  DrawerScaffoldBody,
-  DrawerScaffoldContent,
-  DrawerScaffoldFooter,
-  DrawerScaffoldHeader,
-} from '@/components/shared/drawer-scaffold'
 import { TableEmptyState } from '@/components/shared/empty-state'
 import { RowActions } from '@/components/shared/row-actions'
 import { useSecondaryColumns } from '@/components/shared/table-columns'
 import { ContainedTable, stickyTableHeaderClassName } from '@/components/shared/table-surface'
+import { TableSpacerRow, useVirtualTableRows } from '@/components/shared/virtual-table-rows'
 import {
   AlertDialog,
-  AlertDialogAction,
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
@@ -25,24 +19,18 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
-import { Sheet, SheetDescription, SheetTitle } from '@/components/ui/sheet'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { Textarea } from '@/components/ui/textarea'
-import { useProxyPoolsWorkbench } from '@/features/config/use-proxy-pools-workbench'
-import type { ProxyPoolInput, ProxyPoolItem } from '@/lib/api/management/proxy-pools'
+import { type ProxyEditorMode, ProxyPoolEditor } from '@/features/config/proxy-pool-editor'
+import {
+  type ProxyPoolChange,
+  useProxyPoolsWorkbench,
+} from '@/features/config/use-proxy-pools-workbench'
+import { toManagementApiError } from '@/lib/api/management/client'
+import type { ProxyPoolItem } from '@/lib/api/management/proxy-pools'
 import { cn } from '@/lib/utils'
-
-type ProxyPoolSheetMode = { type: 'create' } | { type: 'edit'; resource: ProxyPoolItem }
 
 function formatDateTime(value: string | null | undefined, fallback: string) {
   if (!value) return fallback
@@ -55,87 +43,20 @@ function formatDateTime(value: string | null | undefined, fallback: string) {
   }).format(date)
 }
 
-function maskProxyUrl(value: string) {
-  if (value.length <= 48) return value
-  return `${value.slice(0, 24)}...${value.slice(-16)}`
-}
-
-function isValidProxyUrl(value: string) {
+function maskProxyUrl(value: string, includeProtocol: boolean) {
   try {
     const url = new URL(value)
-    return ['http:', 'https:', 'socks5:', 'socks5h:'].includes(url.protocol)
+    if (includeProtocol) return url.protocol + '//' + url.host
+    if (!url.port) return url.hostname
+    return (
+      <>
+        {url.hostname}
+        <wbr />:{url.port}
+      </>
+    )
   } catch {
-    return false
+    return '—'
   }
-}
-
-function toProxyPoolInput(resource: ProxyPoolItem, enabled = resource.enabled): ProxyPoolInput {
-  return {
-    name: resource.name,
-    proxyUrl: resource.proxyUrl,
-    enabled,
-    priority: resource.priority,
-    note: resource.note ?? undefined,
-  }
-}
-
-async function copyText(value: string) {
-  if (navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(value)
-  }
-}
-
-function InlineNotice({ message, fallback }: { message: string | null; fallback: string }) {
-  const showDetail = Boolean(message && message !== fallback)
-
-  return (
-    <div className="border-destructive/30 bg-destructive/10 text-destructive rounded-md border px-3 py-2 text-sm">
-      <div>{fallback}</div>
-      {showDetail ? <div className="mt-1 font-mono text-xs opacity-80">{message}</div> : null}
-    </div>
-  )
-}
-
-function CompactField({
-  label,
-  hint,
-  error,
-  children,
-}: {
-  label: string
-  hint?: string
-  error?: string | null
-  children: ReactNode
-}) {
-  return (
-    <div className="grid gap-1.5 text-sm font-medium">
-      <span>{label}</span>
-      {children}
-      {error ? (
-        <p className="text-destructive text-xs leading-5 font-normal" aria-live="polite">
-          {error}
-        </p>
-      ) : null}
-      {hint ? <p className="text-muted-foreground text-xs leading-5 font-normal">{hint}</p> : null}
-    </div>
-  )
-}
-
-function CompactDrawerFormBody({ children }: { children: ReactNode }) {
-  return (
-    <DrawerScaffoldBody className="p-4 sm:p-5">
-      <div className="grid w-full gap-4">{children}</div>
-    </DrawerScaffoldBody>
-  )
-}
-
-function ReadOnlySummaryRow({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
-      <span className="text-muted-foreground min-w-0 truncate">{label}</span>
-      <span className="min-w-0 text-right font-medium">{value}</span>
-    </div>
-  )
 }
 
 function ProxyRecordStatusBadge({ enabled }: { enabled: boolean }) {
@@ -178,493 +99,441 @@ function ProxyTestResultBadge({ result }: { result: ProxyPoolItem['lastTestResul
   )
 }
 
-function ProxyPoolSheet({
-  mode,
-  mutating,
-  onCancel,
-  onSubmit,
-}: {
-  mode: ProxyPoolSheetMode
-  mutating: boolean
-  onCancel: () => void
-  onSubmit: (input: ProxyPoolInput) => Promise<void>
-}) {
-  const { t } = useTranslation()
-  const resource = mode.type === 'edit' ? mode.resource : null
-  const [input, setInput] = useState<ProxyPoolInput>({
-    name: resource?.name ?? '',
-    proxyUrl: resource?.proxyUrl ?? '',
-    enabled: resource?.enabled ?? true,
-    priority: resource?.priority ?? 0,
-    note: resource?.note ?? '',
-  })
-  const [error, setError] = useState<string | null>(null)
-  const [fieldErrors, setFieldErrors] = useState<{
-    name?: string
-    proxyUrl?: string
-    priority?: string
-  }>({})
-
-  useEffect(() => {
-    setInput({
-      name: resource?.name ?? '',
-      proxyUrl: resource?.proxyUrl ?? '',
-      enabled: resource?.enabled ?? true,
-      priority: resource?.priority ?? 0,
-      note: resource?.note ?? '',
-    })
-    setError(null)
-    setFieldErrors({})
-  }, [resource])
-
-  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    const nextFieldErrors: typeof fieldErrors = {}
-
-    if (!input.name.trim()) {
-      nextFieldErrors.name = t('configPage.proxyPools.validation.nameRequired')
-    }
-    if (!input.proxyUrl.trim()) {
-      nextFieldErrors.proxyUrl = t('configPage.proxyPools.validation.urlRequired')
-    } else if (!isValidProxyUrl(input.proxyUrl.trim())) {
-      nextFieldErrors.proxyUrl = t('configPage.proxyPools.validation.urlInvalid')
-    }
-    if (!Number.isInteger(input.priority)) {
-      nextFieldErrors.priority = t('configPage.proxyPools.validation.priorityInvalid')
-    }
-
-    if (Object.keys(nextFieldErrors).length > 0) {
-      setFieldErrors(nextFieldErrors)
-      setError(null)
-      return
-    }
-
-    setFieldErrors({})
-    setError(null)
-    try {
-      await onSubmit({
-        ...input,
-        name: input.name.trim(),
-        proxyUrl: input.proxyUrl.trim(),
-        note: input.note?.trim() || undefined,
-      })
-    } catch (error) {
-      setError(
-        error instanceof Error ? error.message : t('configPage.proxyPools.toast.actionFailed'),
-      )
-    }
-  }
-
-  return (
-    <form
-      noValidate
-      className="flex min-h-0 flex-1 flex-col"
-      onSubmit={(event) => void handleSubmit(event)}
-    >
-      <CompactDrawerFormBody>
-        <section className="grid gap-3">
-          <div>
-            <h3 className="text-sm font-semibold">{t('configPage.proxyPools.form.identity')}</h3>
-            <p className="text-muted-foreground mt-1 text-xs leading-5">
-              {t('configPage.proxyPools.form.identityHint')}
-            </p>
-          </div>
-          <CompactField label={t('configPage.proxyPools.form.name')} error={fieldErrors.name}>
-            <Input
-              value={input.name}
-              aria-label={t('configPage.proxyPools.form.name')}
-              aria-invalid={Boolean(fieldErrors.name)}
-              disabled={mutating}
-              onChange={(event) => {
-                setInput((current) => ({ ...current, name: event.target.value }))
-                setFieldErrors((current) => ({ ...current, name: undefined }))
-              }}
-            />
-          </CompactField>
-          <CompactField
-            label={t('configPage.proxyPools.form.url')}
-            hint={t('configPage.proxyPools.form.urlHint')}
-            error={fieldErrors.proxyUrl}
-          >
-            <Input
-              value={input.proxyUrl}
-              aria-label={t('configPage.proxyPools.form.url')}
-              aria-invalid={Boolean(fieldErrors.proxyUrl)}
-              disabled={mutating}
-              onChange={(event) => {
-                setInput((current) => ({ ...current, proxyUrl: event.target.value }))
-                setFieldErrors((current) => ({ ...current, proxyUrl: undefined }))
-              }}
-            />
-          </CompactField>
-        </section>
-
-        <section className="grid gap-3 rounded-md border px-3 py-3">
-          <div>
-            <h3 className="text-sm font-semibold">{t('configPage.proxyPools.form.recordState')}</h3>
-            <p className="text-muted-foreground mt-1 text-xs leading-5">
-              {t('configPage.proxyPools.form.recordStateHint')}
-            </p>
-          </div>
-          <div className="grid items-start gap-3 sm:grid-cols-2">
-            <CompactField label={t('configPage.proxyPools.form.enabled')}>
-              <Select
-                value={input.enabled ? 'enabled' : 'disabled'}
-                onValueChange={(value) =>
-                  setInput((current) => ({ ...current, enabled: value === 'enabled' }))
-                }
-                disabled={mutating}
-              >
-                <SelectTrigger aria-label={t('configPage.proxyPools.form.enabled')}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="enabled">
-                    {t('configPage.proxyPools.common.enabled')}
-                  </SelectItem>
-                  <SelectItem value="disabled">
-                    {t('configPage.proxyPools.common.disabled')}
-                  </SelectItem>
-                </SelectContent>
-              </Select>
-            </CompactField>
-            <CompactField
-              label={t('configPage.proxyPools.form.priority')}
-              error={fieldErrors.priority}
-            >
-              <Input
-                type="number"
-                step="1"
-                value={String(input.priority)}
-                aria-label={t('configPage.proxyPools.form.priority')}
-                aria-invalid={Boolean(fieldErrors.priority)}
-                disabled={mutating}
-                onChange={(event) => {
-                  setInput((current) => ({ ...current, priority: Number(event.target.value) }))
-                  setFieldErrors((current) => ({ ...current, priority: undefined }))
-                }}
-              />
-            </CompactField>
-          </div>
-          <p className="text-muted-foreground text-xs leading-5">
-            {t('configPage.proxyPools.form.priorityHint')}
-          </p>
-          <div className="bg-muted/25 rounded-md border px-3 py-2 text-sm">
-            <ReadOnlySummaryRow
-              label={t('configPage.proxyPools.form.scope')}
-              value={t('configPage.proxyPools.scope.global')}
-            />
-          </div>
-        </section>
-
-        <CompactField label={t('configPage.proxyPools.form.note')}>
-          <Textarea
-            value={input.note ?? ''}
-            className="min-h-20"
-            aria-label={t('configPage.proxyPools.form.note')}
-            disabled={mutating}
-            onChange={(event) => setInput((current) => ({ ...current, note: event.target.value }))}
-          />
-        </CompactField>
-        {error ? <InlineNotice message={error} fallback={error} /> : null}
-      </CompactDrawerFormBody>
-      <DrawerScaffoldFooter>
-        <Button type="button" variant="outline" disabled={mutating} onClick={onCancel}>
-          {t('common.cancel')}
-        </Button>
-        <Button type="submit" disabled={mutating}>
-          {mutating ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : null}
-          {mode.type === 'create'
-            ? t('configPage.proxyPools.actions.create')
-            : t('configPage.proxyPools.actions.save')}
-        </Button>
-      </DrawerScaffoldFooter>
-    </form>
-  )
-}
-
 export function ProxyPoolsPanel({ enabled }: { enabled: boolean }) {
   const { t } = useTranslation()
-  /*
-   * URL, scope, priority, last test and note are all in the edit sheet. The pool's
-   * name and whether it is enabled are what a phone needs to see at a glance.
-   */
   const showSecondary = useSecondaryColumns()
   const workbench = useProxyPoolsWorkbench(enabled)
-  const [sheetMode, setSheetMode] = useState<ProxyPoolSheetMode | null>(null)
-  const [pendingDelete, setPendingDelete] = useState<ProxyPoolItem | null>(null)
-  const unsupported = workbench.errorCode === 'not-found'
-  const closeSheet = () => setSheetMode(null)
-  const showMutationError = (error: unknown) => {
+  const { items, stats, error, mutating, loading, fetching } = workbench
+  const [editor, setEditor] = useState<ProxyEditorMode | null>(null)
+  const [pending, setPending] = useState<ProxyPoolChange | null>(null)
+  const [selected, setSelected] = useState<string[]>([])
+  const selection = new Set(selected)
+  const chosen = items.filter((item) => selection.has(item.id))
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const rows = useVirtualTableRows({ rowCount: items.length, scrollRef, estimatedRowHeight: 66 })
+  const colSpan = showSecondary ? (stats ? 6 : 5) : 3
+
+  async function copyProxy(url: string) {
+    try {
+      await navigator.clipboard.writeText(url)
+      toast.success(t('configPage.proxyPools.toast.copied'))
+    } catch {
+      toast.error(t('pool.copyFailed'))
+    }
+  }
+
+  function showError(cause: unknown) {
+    const { backendCode } = toManagementApiError(cause)
     toast.error(
-      error instanceof Error ? error.message : t('configPage.proxyPools.toast.actionFailed'),
+      t(
+        backendCode === 'proxy_in_use'
+          ? 'pool.inUse'
+          : backendCode === 'proxy_unavailable'
+            ? 'pool.unavailable'
+            : 'configPage.proxyPools.toast.actionFailed',
+      ),
     )
   }
-  const copy = (value: string) => {
-    void copyText(value).then(() => toast.success(t('configPage.proxyPools.toast.copied')))
+
+  async function test(targets: ProxyPoolItem[]) {
+    try {
+      const results = await workbench.test.mutateAsync(targets)
+      workbench.test.reset()
+      const passed = results.filter((item) => item.result === 'passed').length
+      const failed = targets.length - passed
+      const message = t('pool.tested', { passed, failed })
+      if (failed) toast.error(message)
+      else toast.success(message)
+    } catch (cause) {
+      showError(cause)
+    }
+  }
+
+  async function change({ resource, action }: ProxyPoolChange) {
+    try {
+      await workbench.change.mutateAsync({ resource, action })
+      workbench.change.reset()
+      setPending(null)
+      setSelected((prev) => prev.filter((id) => id !== resource.id))
+      toast.success(
+        t(
+          action === 'delete'
+            ? 'configPage.proxyPools.toast.deleted'
+            : 'configPage.proxyPools.toast.updated',
+        ),
+      )
+    } catch (cause) {
+      showError(cause)
+    }
   }
 
   if (!enabled) return null
 
   return (
-    <div className="grid gap-4">
-      <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
+    <div className="grid min-w-0 gap-4">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
         <div className="min-w-0">
-          <h3 className="text-sm font-semibold">{t('configPage.proxyPools.title')}</h3>
-          <p className="text-muted-foreground mt-1 max-w-3xl text-xs leading-5">
-            {t('configPage.proxyPools.description')}
+          <h3 className="text-label">{t('configPage.proxyPools.title')}</h3>
+          <p className="text-muted-foreground text-meta mt-1 max-w-3xl">
+            {t(stats ? 'pool.description' : 'configPage.proxyPools.description')}
           </p>
         </div>
-        <div className="flex shrink-0 flex-wrap gap-2">
+        <div className="flex shrink-0 flex-col gap-2 sm:flex-row">
           <Button
-            type="button"
             variant="outline"
             size="md"
-            disabled={workbench.fetching || workbench.mutating}
+            disabled={fetching || mutating}
             onClick={() => void workbench.refetch()}
           >
-            {workbench.fetching ? (
-              <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+            {fetching ? (
+              <Loader2 className="animate-spin" aria-hidden />
             ) : (
-              <RefreshCw className="size-4" aria-hidden="true" />
+              <RefreshCw aria-hidden />
             )}
             {t('configPage.proxyPools.actions.refresh')}
           </Button>
+          {stats && (
+            <Button
+              variant="outline"
+              size="md"
+              disabled={mutating}
+              onClick={() => setEditor({ type: 'import' })}
+            >
+              <Upload aria-hidden />
+              {t('pool.import')}
+            </Button>
+          )}
           <Button
-            type="button"
             size="md"
-            disabled={unsupported || workbench.mutating}
-            onClick={() => setSheetMode({ type: 'create' })}
+            disabled={Boolean(error) || loading || mutating}
+            onClick={() => setEditor({ type: 'create' })}
           >
-            <Plus className="size-4" aria-hidden="true" />
+            <Plus aria-hidden />
             {t('configPage.proxyPools.actions.create')}
           </Button>
         </div>
       </div>
-
-      {workbench.loading ? <Skeleton className="h-[280px] rounded-lg" /> : null}
-      {!workbench.loading && unsupported ? (
-        <InlineNotice
-          message={workbench.errorMessage}
-          fallback={t('configPage.proxyPools.unsupported')}
-        />
-      ) : null}
-      {!workbench.loading && workbench.errorMessage && !unsupported ? (
-        <InlineNotice
-          message={workbench.errorMessage}
-          fallback={t('configPage.proxyPools.error')}
-        />
-      ) : null}
-      {!workbench.loading && !workbench.errorMessage && workbench.items.length === 0 ? (
+      {loading && <Skeleton className="h-[280px] rounded-lg" />}
+      {error && (
+        <p role="alert" className="text-destructive text-body">
+          {t(
+            error.code === 'not-found'
+              ? 'configPage.proxyPools.unsupported'
+              : 'configPage.proxyPools.error',
+          )}
+        </p>
+      )}
+      {!loading && !error && items.length === 0 && (
         <TableEmptyState kind="empty" className="m-0" title={t('configPage.proxyPools.empty')} />
-      ) : null}
-      {!workbench.loading && !workbench.errorMessage && workbench.items.length > 0 ? (
-        <div className="overflow-hidden rounded-md border">
-          <ContainedTable className={cn(!showSecondary && 'table-fixed', 'sm:min-w-[980px]')}>
+      )}
+      {stats && items.length > 0 && (
+        <div className="text-body grid gap-1 tabular-nums">
+          <p>
+            {t('pool.health', stats)} · {t('pool.usage', stats)} ·{' '}
+            {t('pool.load', { value: Math.round(stats.loadRatio * 100) })}
+          </p>
+          <p className="text-meta text-muted-foreground">{t('pool.breakdown', stats)}</p>
+        </div>
+      )}
+      {stats && chosen.length > 0 && (
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <span className="text-meta">{t('pool.selected', { count: chosen.length })}</span>
+          <Button
+            variant="text"
+            size="md"
+            disabled={mutating || chosen.length > 1000}
+            onClick={() => setEditor({ type: 'batch', ids: chosen.map((item) => item.id) })}
+          >
+            <SlidersHorizontal aria-hidden />
+            {t('pool.batch')}
+          </Button>
+          <Button
+            variant="text"
+            size="md"
+            disabled={mutating || chosen.length > 1000}
+            onClick={() => void test(chosen)}
+          >
+            <RefreshCw aria-hidden />
+            {t('pool.batchTest')}
+          </Button>
+          <Button variant="text" size="md" onClick={() => setSelected([])}>
+            {t('common.cancel')}
+          </Button>
+          {chosen.length > 1000 && <p className="text-destructive text-meta">{t('pool.limit')}</p>}
+        </div>
+      )}
+      {items.length > 0 && (
+        <div className="min-w-0 overflow-hidden rounded-md border">
+          <ContainedTable
+            containerRef={scrollRef}
+            className={cn(
+              'table-fixed',
+              showSecondary && (stats ? 'min-w-[1180px]' : 'min-w-[990px]'),
+            )}
+          >
+            <colgroup>
+              <col />
+              <col className={showSecondary ? 'w-44' : 'w-24'} />
+              {showSecondary && (
+                <>
+                  {stats && <col className="w-48" />}
+                  <col className="w-24" />
+                  <col className="w-48" />
+                </>
+              )}
+              <col className="table-action-column-3" />
+            </colgroup>
             <TableHeader className={stickyTableHeaderClassName}>
               <TableRow variant="static">
-                <TableHead>{t('configPage.proxyPools.columns.name')}</TableHead>
-                {showSecondary ? (
-                  <TableHead>{t('configPage.proxyPools.columns.url')}</TableHead>
-                ) : null}
-                <TableHead className={showSecondary ? undefined : 'w-24'}>
+                <TableHead className="max-sm:px-1.5">
+                  <div className="flex items-center gap-2">
+                    {stats && (
+                      <Checkbox
+                        aria-label={t('pool.all')}
+                        checked={
+                          chosen.length === items.length ||
+                          (chosen.length ? 'indeterminate' : false)
+                        }
+                        onCheckedChange={(checked) =>
+                          setSelected(checked ? items.map((item) => item.id) : [])
+                        }
+                      />
+                    )}
+                    <span className="truncate">{t('configPage.proxyPools.columns.name')}</span>
+                  </div>
+                </TableHead>
+                <TableHead className="max-sm:px-1 max-sm:whitespace-normal">
                   {t('configPage.proxyPools.columns.state')}
                 </TableHead>
-                {showSecondary ? (
+                {showSecondary && (
                   <>
-                    <TableHead>{t('configPage.proxyPools.columns.scope')}</TableHead>
+                    {stats && <TableHead>{t('pool.slots')}</TableHead>}
                     <TableHead>{t('configPage.proxyPools.columns.priority')}</TableHead>
                     <TableHead>{t('configPage.proxyPools.columns.lastTest')}</TableHead>
-                    <TableHead>{t('configPage.proxyPools.columns.note')}</TableHead>
                   </>
-                ) : null}
+                )}
                 <TableHead className="table-sticky-action-head table-action-column-3 text-right">
-                  {t('configPage.proxyPools.common.actions')}
+                  <span className={showSecondary ? undefined : 'sr-only'}>
+                    {t('configPage.proxyPools.common.actions')}
+                  </span>
                 </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {workbench.items.map((resource) => (
-                <TableRow key={resource.id} variant="resource">
-                  <TableCell>{resource.name}</TableCell>
-                  {showSecondary ? (
-                    <TableCell className="max-w-[280px]">
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        <span className="min-w-0 truncate font-mono text-xs">
-                          {maskProxyUrl(resource.proxyUrl)}
-                        </span>
-                        {resource.proxyUrl ? (
-                          <Button
-                            type="button"
-                            variant="text"
-                            size="icon-xs"
-                            onClick={() => copy(resource.proxyUrl)}
+              <TableSpacerRow height={rows.paddingTop} colSpan={colSpan} />
+              {rows.items.map((row) => {
+                const resource = items[row.index]
+                const { slots } = resource
+                const inUse = Boolean(slots && slots.credentials + slots.reserved > 0)
+                return (
+                  <TableRow
+                    key={resource.id}
+                    data-index={row.index}
+                    ref={rows.measureRow}
+                    variant="resource"
+                  >
+                    <TableCell className="max-sm:px-1.5">
+                      <div className="flex min-w-0 items-center gap-2">
+                        {stats && (
+                          <Checkbox
+                            aria-label={t('pool.select', { name: resource.name })}
+                            checked={selection.has(resource.id)}
+                            onCheckedChange={(checked) =>
+                              setSelected((prev) =>
+                                checked
+                                  ? [...prev, resource.id]
+                                  : prev.filter((id) => id !== resource.id),
+                              )
+                            }
+                          />
+                        )}
+                        <div className="min-w-0">
+                          <p
+                            className="max-sm:line-clamp-3 max-sm:wrap-anywhere max-sm:whitespace-normal sm:truncate"
+                            title={resource.name}
                           >
-                            <Copy className="size-3" aria-hidden="true" />
-                            <span className="sr-only">
-                              {t('configPage.proxyPools.common.copy')}
+                            {resource.name}
+                          </p>
+                          <div className="flex items-center gap-1">
+                            <span className="text-muted-foreground text-code min-w-0 max-sm:line-clamp-2 max-sm:wrap-anywhere max-sm:whitespace-normal sm:truncate">
+                              {maskProxyUrl(resource.proxyUrl, showSecondary)}
                             </span>
-                          </Button>
-                        ) : null}
+                            {showSecondary && resource.proxyUrl && (
+                              <Button
+                                type="button"
+                                variant="text"
+                                size="icon-xs"
+                                aria-label={t('configPage.proxyPools.common.copy')}
+                                onClick={() => void copyProxy(resource.proxyUrl)}
+                              >
+                                <Copy aria-hidden />
+                              </Button>
+                            )}
+                          </div>
+                        </div>
                       </div>
                     </TableCell>
-                  ) : null}
-                  <TableCell>
-                    <div
-                      className={cn(
-                        'flex min-w-0 gap-2',
-                        showSecondary ? 'items-center' : 'flex-col items-start',
+                    <TableCell className="max-sm:px-1">
+                      <div className="flex flex-col items-start gap-2 sm:flex-row sm:items-center">
+                        {(showSecondary || !slots) && (
+                          <ProxyRecordStatusBadge enabled={resource.enabled} />
+                        )}
+                        <Switch
+                          checked={resource.enabled}
+                          disabled={mutating}
+                          aria-label={t('configPage.proxyPools.actions.toggleState', {
+                            name: resource.name,
+                          })}
+                          onCheckedChange={(enabled) => {
+                            if (!enabled && inUse) setPending({ resource, action: 'disable' })
+                            else void change({ resource, action: enabled ? 'enable' : 'disable' })
+                          }}
+                        />
+                      </div>
+                      {slots && (
+                        <p className="text-muted-foreground text-meta mt-1 wrap-anywhere whitespace-normal">
+                          {showSecondary
+                            ? t('pool.healthStatus', {
+                                status: t(`configPage.proxyPools.testResults.${resource.health}`),
+                              })
+                            : resource.enabled
+                              ? t(`configPage.proxyPools.testResults.${resource.health}`)
+                              : t('configPage.proxyPools.common.disabled')}
+                        </p>
                       )}
-                    >
-                      <ProxyRecordStatusBadge enabled={resource.enabled} />
-                      <Switch
-                        checked={resource.enabled}
-                        disabled={workbench.mutating}
-                        aria-label={t('configPage.proxyPools.actions.toggleState', {
-                          name: resource.name,
-                        })}
-                        onCheckedChange={() => {
-                          void workbench
-                            .updateProxyPool({
-                              resource,
-                              input: toProxyPoolInput(resource, !resource.enabled),
-                            })
-                            .then(() => toast.success(t('configPage.proxyPools.toast.updated')))
-                            .catch(showMutationError)
-                        }}
-                        onClick={(event) => event.stopPropagation()}
-                      />
-                    </div>
-                  </TableCell>
-                  {showSecondary ? (
-                    <>
-                      <TableCell>{t('configPage.proxyPools.scope.global')}</TableCell>
-                      <TableCell className="tabular-nums">{resource.priority}</TableCell>
-                      <TableCell>
-                        <div className="flex items-center gap-2">
-                          <ProxyTestResultBadge result={resource.lastTestResult} />
-                          <span className="text-muted-foreground text-xs">
+                    </TableCell>
+                    {showSecondary && (
+                      <>
+                        {stats && (
+                          <TableCell className="tabular-nums">
+                            {slots ? (
+                              <div title={t('pool.breakdown', slots)}>
+                                <p>
+                                  {slots.credentials + slots.reserved} / {slots.capacity} ·{' '}
+                                  {Math.round(slots.loadRatio * 100)}%
+                                </p>
+                                <p className="text-muted-foreground text-meta">
+                                  {t('pool.free', slots)}
+                                </p>
+                              </div>
+                            ) : (
+                              '—'
+                            )}
+                          </TableCell>
+                        )}
+                        <TableCell className="tabular-nums">{resource.priority}</TableCell>
+                        <TableCell>
+                          <div className="flex items-center gap-1">
+                            <ProxyTestResultBadge result={resource.lastTestResult} />
+                            {slots && (
+                              <span className="text-meta">
+                                {resource.consecutiveFailures}/{resource.failureThreshold}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-muted-foreground text-meta mt-1 truncate">
                             {formatDateTime(
                               resource.lastTestedAt,
                               t('configPage.proxyPools.common.na'),
                             )}
-                          </span>
-                        </div>
-                      </TableCell>
-                      <TableCell className="max-w-[220px] truncate">
-                        {resource.note || t('configPage.proxyPools.common.na')}
-                      </TableCell>
-                    </>
-                  ) : null}
-                  <TableCell className="table-sticky-action-cell table-action-column-3 text-right transition-colors">
-                    <RowActions
-                      menuLabel={resource.name}
-                      actions={[
-                        {
-                          id: 'test',
-                          label: t('configPage.proxyPools.actions.test'),
-                          icon: RefreshCw,
-                          disabled: workbench.mutating,
-                          onSelect: () => {
-                            void workbench
-                              .testProxyPool(resource)
-                              .then(() => toast.success(t('configPage.proxyPools.toast.tested')))
-                              .catch(showMutationError)
+                          </p>
+                        </TableCell>
+                      </>
+                    )}
+                    <TableCell className="table-sticky-action-cell table-action-column-3 text-right">
+                      <RowActions
+                        menuLabel={resource.name}
+                        actions={[
+                          {
+                            id: 'test',
+                            label: t('configPage.proxyPools.actions.test'),
+                            icon: RefreshCw,
+                            disabled: mutating,
+                            onSelect: () => void test([resource]),
                           },
-                        },
-                        {
-                          id: 'edit',
-                          label: t('configPage.proxyPools.common.edit'),
-                          icon: SlidersHorizontal,
-                          onSelect: () => setSheetMode({ type: 'edit', resource }),
-                        },
-                        {
-                          id: 'delete',
-                          label: t('configPage.proxyPools.common.delete'),
-                          icon: Trash2,
-                          tone: 'destructive',
-                          onSelect: () => setPendingDelete(resource),
-                        },
-                      ]}
-                    />
-                  </TableCell>
-                </TableRow>
-              ))}
+                          {
+                            id: 'edit',
+                            label: t('configPage.proxyPools.common.edit'),
+                            icon: SlidersHorizontal,
+                            disabled: mutating,
+                            onSelect: () => setEditor({ type: 'edit', resource }),
+                          },
+                          !showSecondary &&
+                            !!resource.proxyUrl && {
+                              id: 'copy',
+                              label: t('configPage.proxyPools.common.copy'),
+                              icon: Copy,
+                              onSelect: () => void copyProxy(resource.proxyUrl),
+                            },
+                          {
+                            id: 'delete',
+                            label: t('configPage.proxyPools.common.delete'),
+                            icon: Trash2,
+                            tone: 'destructive',
+                            disabled: mutating || inUse,
+                            onSelect: () => setPending({ resource, action: 'delete' }),
+                          },
+                        ]}
+                      />
+                    </TableCell>
+                  </TableRow>
+                )
+              })}
+              <TableSpacerRow height={rows.paddingBottom} colSpan={colSpan} />
             </TableBody>
           </ContainedTable>
         </div>
-      ) : null}
-
-      <Sheet open={Boolean(sheetMode)} onOpenChange={(open) => !open && closeSheet()}>
-        <DrawerScaffoldContent className="sm:max-w-2xl">
-          {sheetMode ? (
-            <>
-              <DrawerScaffoldHeader>
-                <SheetTitle>
-                  {sheetMode.type === 'create'
-                    ? t('configPage.proxyPools.sheet.createTitle')
-                    : t('configPage.proxyPools.sheet.editTitle')}
-                </SheetTitle>
-                <SheetDescription>{t('configPage.proxyPools.sheet.description')}</SheetDescription>
-              </DrawerScaffoldHeader>
-              <ProxyPoolSheet
-                mode={sheetMode}
-                mutating={workbench.mutating}
-                onCancel={closeSheet}
-                onSubmit={async (input) => {
-                  if (sheetMode.type === 'create') {
-                    await workbench.createProxyPool(input)
-                    toast.success(t('configPage.proxyPools.toast.created'))
-                  } else {
-                    await workbench.updateProxyPool({ resource: sheetMode.resource, input })
-                    toast.success(t('configPage.proxyPools.toast.updated'))
-                  }
-                  closeSheet()
-                }}
-              />
-            </>
-          ) : null}
-        </DrawerScaffoldContent>
-      </Sheet>
-
+      )}
+      {editor && (
+        <ProxyPoolEditor
+          mode={editor}
+          workbench={workbench}
+          onClose={(saved) => {
+            if (editor.type === 'batch' && saved) setSelected([])
+            workbench.batch.reset()
+            workbench.upload.reset()
+            workbench.save.reset()
+            setEditor(null)
+          }}
+        />
+      )}
       <AlertDialog
-        open={Boolean(pendingDelete)}
-        onOpenChange={(open) => !open && setPendingDelete(null)}
+        open={Boolean(pending)}
+        onOpenChange={(open) => {
+          if (!open && !mutating) setPending(null)
+        }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent className="max-h-[90dvh] overflow-y-auto">
           <AlertDialogHeader>
-            <AlertDialogTitle>{t('configPage.proxyPools.delete.title')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('configPage.proxyPools.delete.description', {
-                name: pendingDelete?.name ?? '',
-              })}
+            <AlertDialogTitle>
+              {t(
+                pending?.action === 'disable'
+                  ? 'pool.disable'
+                  : 'configPage.proxyPools.delete.title',
+              )}
+            </AlertDialogTitle>
+            <AlertDialogDescription className="break-all">
+              {t(
+                pending?.action === 'disable'
+                  ? 'pool.disableHint'
+                  : 'configPage.proxyPools.delete.description',
+                { name: pending?.resource.name },
+              )}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={workbench.mutating}>
-              {t('common.cancel')}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              className="bg-destructive hover:bg-destructive/90 focus-visible:ring-destructive/20 text-white"
-              disabled={workbench.mutating}
-              onClick={(event) => {
-                event.preventDefault()
-                if (!pendingDelete) return
-
-                void workbench
-                  .deleteProxyPool(pendingDelete)
-                  .then(() => {
-                    toast.success(t('configPage.proxyPools.toast.deleted'))
-                    setPendingDelete(null)
-                  })
-                  .catch(showMutationError)
-              }}
+            <AlertDialogCancel disabled={mutating}>{t('common.cancel')}</AlertDialogCancel>
+            <Button
+              variant="destructive"
+              disabled={mutating}
+              onClick={() => pending && void change(pending)}
             >
-              {workbench.mutating ? (
-                <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-              ) : null}
-              {t('configPage.proxyPools.common.delete')}
-            </AlertDialogAction>
+              {t(
+                pending?.action === 'disable'
+                  ? 'operationState.confirm'
+                  : 'configPage.proxyPools.common.delete',
+              )}
+            </Button>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

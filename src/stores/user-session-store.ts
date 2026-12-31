@@ -17,6 +17,8 @@ type StoredUserSession = {
 }
 
 type UserSessionState = {
+  /** Isolates transient credentials and queries without putting a bearer token in their keys. */
+  sessionVersion: number
   status: UserSessionStatus
   baseUrl: string
   token: string | null
@@ -101,6 +103,7 @@ function clearStoredSession() {
 const initialSession = readStoredSession()
 
 export const useUserSessionStore = create<UserSessionState>((set, get) => ({
+  sessionVersion: 0,
   status: initialSession ? 'authenticated' : 'disconnected',
   baseUrl: initialSession?.baseUrl ?? DEFAULT_USER_API_BASE_URL,
   token: initialSession?.token ?? null,
@@ -125,6 +128,7 @@ export const useUserSessionStore = create<UserSessionState>((set, get) => ({
     writeStoredSession(nextSession)
     set({
       ...nextSession,
+      sessionVersion: get().sessionVersion + 1,
       status: 'authenticated',
       errorMessage: null,
     })
@@ -142,6 +146,7 @@ export const useUserSessionStore = create<UserSessionState>((set, get) => ({
     writeStoredSession(nextSession)
     set({
       ...nextSession,
+      sessionVersion: state.sessionVersion + 1,
       status: 'authenticated',
       errorMessage: null,
     })
@@ -172,6 +177,7 @@ export const useUserSessionStore = create<UserSessionState>((set, get) => ({
   logout: () => {
     clearStoredSession()
     set({
+      sessionVersion: get().sessionVersion + 1,
       status: 'disconnected',
       token: null,
       expiresAt: null,
@@ -182,6 +188,7 @@ export const useUserSessionStore = create<UserSessionState>((set, get) => ({
   },
   reset: () =>
     set({
+      sessionVersion: get().sessionVersion + 1,
       status: 'disconnected',
       token: null,
       expiresAt: null,

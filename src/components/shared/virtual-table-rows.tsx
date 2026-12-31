@@ -74,7 +74,15 @@ export function useVirtualTableRows({
   const totalSize = virtualizer.getTotalSize()
 
   return {
-    items,
+    // Before the scroll box has a measured height, render a bounded first slice.
+    // Otherwise an initially empty tbody can leave a content-sized box at zero.
+    items:
+      items.length || !rowCount
+        ? items
+        : Array.from({ length: Math.min(rowCount, Math.max(1, overscan)) }, (_, index) => ({
+            index,
+            key: index,
+          })),
     /** Attach to each rendered row so a design change cannot desync the estimate. */
     measureRow: virtualizer.measureElement,
     paddingTop: items.length > 0 ? items[0].start : 0,

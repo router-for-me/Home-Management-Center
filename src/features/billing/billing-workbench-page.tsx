@@ -133,6 +133,7 @@ import {
   formatSignedDetailedCreditAmount,
 } from '@/lib/billing/amount-format'
 import { hasSeparateCacheWriteRate } from '@/lib/billing/cache-write-pricing'
+import { formatCharge, usageMetrics } from '@/lib/billing/metering'
 import { createBillingModelPriceCandidateId } from '@/lib/billing/model-price-candidates'
 import { isTargetPriceRule } from '@/lib/billing/model-price-coverage'
 import type {
@@ -309,13 +310,13 @@ function formatModelPriceIdentity(resource: ModelPrice, t: ReturnType<typeof use
   return `${resource.model} · ${formatServiceTier(resource.serviceTier, t)} · ${formatContextBand(resource.minInputTokens, t)}`
 }
 
-function formatDateTime(value: string | null | undefined, fallback: string) {
+function formatDateTime(value: string | null | undefined, fallback: string, compact = false) {
   if (!value) return fallback
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return fallback
 
   return new Intl.DateTimeFormat(undefined, {
-    dateStyle: 'medium',
+    dateStyle: compact ? 'short' : 'medium',
     timeStyle: 'short',
   }).format(date)
 }
@@ -586,16 +587,19 @@ function PaginationBar({
 
 function MetricStrip({
   title,
+  description,
   items,
   columnsClassName,
 }: {
   title: string
+  description?: string
   items: Array<{ label: string; value: string; detail?: string; valueClassName?: string }>
   columnsClassName?: string
 }) {
   return (
     <div className="bg-card rounded-lg border p-4">
       <h2 className="text-sm font-semibold">{title}</h2>
+      {description && <p className="text-muted-foreground text-meta mt-1">{description}</p>}
       <div className={cn('mt-4 grid gap-4', columnsClassName)}>
         {items.map((item) => (
           <div
@@ -699,6 +703,7 @@ function OverviewTab({ workbench }: { workbench: ReturnType<typeof useBillingWor
     )
   }
 
+  const usage = usageMetrics(overview)
   return (
     <div className="grid gap-4">
       <MetricStrip
@@ -707,7 +712,10 @@ function OverviewTab({ workbench }: { workbench: ReturnType<typeof useBillingWor
         items={[
           {
             label: t('billingPage.overview.metrics.totalChargeAmount'),
-            value: formatCreditAmount(overview.totalChargeAmount),
+            value:
+              overview.totalChargeAmount == null
+                ? t('emptyValue.notRecorded')
+                : formatCreditAmount(overview.totalChargeAmount),
             detail: t('billingPage.overview.metrics.selectedRange'),
             valueClassName: 'text-destructive',
           },
@@ -730,8 +738,20 @@ function OverviewTab({ workbench }: { workbench: ReturnType<typeof useBillingWor
           },
         ]}
       />
+      {usage && (
+        <MetricStrip
+          title={t('billingPage.metering.range')}
+          description={t('billingPage.metering.breakdownHint')}
+          columnsClassName="lg:grid-cols-4"
+          items={usage.map(([field, value]) => ({
+            label: t(`billingPage.metering.${field}`),
+            value: value == null ? t('emptyValue.notRecorded') : formatCreditAmount(value),
+          }))}
+        />
+      )}
       <MetricStrip
         title={t('billingPage.overview.metrics.usageSummary')}
+        description={usage ? t('billingPage.metering.trendHint') : undefined}
         columnsClassName="lg:grid-cols-5"
         items={[
           {
@@ -847,18 +867,14 @@ function ChargeRecordsTab({
   onView: (record: ChargeRecord) => void
 }) {
   const { t } = useTranslation()
-  /*
-   * A ledger row is a time and an amount; every attribution column beside them
-   * is in the record detail. So a phone keeps those two and drops the rest.
-   */
   const showSecondary = useSecondaryColumns()
 
   const chargeScrollRef = useRef<HTMLDivElement>(null)
   const chargeRows = useVirtualTableRows({
     scrollRef: chargeScrollRef,
     rowCount: workbench.charges.length,
-    estimatedRowHeight: 64,
-    resetKey: JSON.stringify(pagination),
+    estimatedRowHeight: showSecondary ? 64 : 96,
+    resetKey: JSON.stringify([pagination, showSecondary]),
   })
   const chargeColumns = showSecondary ? 10 : 3
 
@@ -886,15 +902,15 @@ function ChargeRecordsTab({
       {workbench.charges.length === 0 ? (
         <TableEmptyState kind="empty" title={t('billingPage.charges.empty')} />
       ) : (
-        <TableSurfaceContent>
+        <TableSurfaceContent className="max-sm:p-0">
           <ContainedTable
             containerRef={chargeScrollRef}
             className="table-fixed"
-            containerClassName="rounded-md border"
+            containerClassName="sm:rounded-md sm:border"
           >
             <colgroup>
               <col className={showSecondary ? 'w-48' : undefined} />
-              <col className="w-28 sm:w-44" />
+              <col className="w-[36%] sm:w-44" />
               {showSecondary ? (
                 <>
                   <col className="w-56" />
@@ -934,6 +950,8 @@ function ChargeRecordsTab({
               <TableSpacerRow height={chargeRows.paddingTop} colSpan={chargeColumns} />
               {chargeRows.items.map(({ index }) => {
                 const record = workbench.charges[index]
+                const charge = formatCharge(record, t)
+                const attribution = [charge.key, charge.scope].filter(Boolean).join(' · ')
                 const unpriced = isUnpricedCharge(record)
                 const unpricedMessage = chargeMessage(record, t)
                 return (
@@ -943,21 +961,20 @@ function ChargeRecordsTab({
                     ref={chargeRows.measureRow}
                     data-index={index}
                   >
-                    <TableCell className="whitespace-normal">
-                      {formatDateTime(record.createdAt, emptyValueText)}
+                    <TableCell className="wrap-anywhere whitespace-normal max-sm:pr-0">
+                      {formatDateTime(record.createdAt, emptyValueText, !showSecondary)}
+                      {!showSecondary && charge.key && (
+                        <div className="text-muted-foreground text-meta">{charge.key}</div>
+                      )}
                     </TableCell>
                     <TableCell
                       className={cn(
                         'font-medium tabular-nums',
-                        unpriced ? 'text-warning-foreground dark:text-warning' : 'text-destructive',
+                        unpriced && 'text-warning-foreground dark:text-warning',
                       )}
                     >
                       <div className="inline-flex max-w-full items-center gap-1 wrap-anywhere whitespace-normal">
-                        <span>
-                          {record.amount === null
-                            ? t('emptyValue.notRecorded')
-                            : formatSignedDetailedCreditAmount(-Math.abs(record.amount))}
-                        </span>
+                        <span>{charge.value}</span>
                         {unpricedMessage ? (
                           <Tooltip>
                             <TooltipTrigger asChild>
@@ -983,14 +1000,26 @@ function ChargeRecordsTab({
                           </Tooltip>
                         ) : null}
                       </div>
+                      <div className="text-muted-foreground text-meta wrap-anywhere whitespace-normal">
+                        {t('billingPage.metering.debited')}{' '}
+                        <span className={record.debitedAmount ? 'text-destructive' : undefined}>
+                          {charge.debit}
+                        </span>
+                        {!showSecondary && charge.scope && <div>{charge.scope}</div>}
+                      </div>
                     </TableCell>
                     {showSecondary ? (
                       <>
                         <TableCell className="truncate">
                           {renderChargeUser(record, workbench.users)}
                         </TableCell>
-                        <TableCell className="truncate font-mono text-xs">
-                          {record.apiKeyMasked || record.apiKeyLabel || <EmptyValue />}
+                        <TableCell className="wrap-anywhere whitespace-normal">
+                          <div className="truncate font-mono text-xs">
+                            {record.apiKeyMasked || record.apiKeyLabel || <EmptyValue />}
+                          </div>
+                          {attribution && (
+                            <div className="text-muted-foreground text-meta">{attribution}</div>
+                          )}
                         </TableCell>
                         <TableCell className="truncate">
                           {record.provider || <EmptyValue />}
@@ -1259,11 +1288,12 @@ function UnpricedPolicy({ workbench }: { workbench: ReturnType<typeof useBilling
       await workbench.updateBillingSettings({ allowUnpricedModels: next })
       toast.success(t('pricingPolicy.saved'))
     } catch (error) {
-      setFailure(
+      const message =
         error instanceof BillingSettingsUnconfirmed
           ? t('pricingPolicy.unconfirmed', { fields: t('pricingPolicy.title') })
-          : t(billingSettingsErrorKey(error, true)),
-      )
+          : t(billingSettingsErrorKey(error, true))
+      setFailure(message)
+      toast.error(message)
     }
   }
 
@@ -1284,6 +1314,9 @@ function UnpricedPolicy({ workbench }: { workbench: ReturnType<typeof useBilling
                   : allowed
                     ? 'pricingPolicy.allow'
                     : 'pricingPolicy.restrict',
+          )}
+          {billingSettings?.chargePrivateCredentials === false && (
+            <span className="block">{t('billingPage.settings.privateUnpriced')}</span>
           )}
         </p>
         {writable && warning ? (
@@ -1319,14 +1352,17 @@ function UnpricedPolicy({ workbench }: { workbench: ReturnType<typeof useBilling
         </label>
       ) : null}
       <AlertDialog open={confirm && allowed === true && writable} onOpenChange={setConfirm}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
+        <AlertDialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col">
+          <AlertDialogHeader className="overflow-y-auto wrap-anywhere">
             <AlertDialogTitle>{t('pricingPolicy.confirm')}</AlertDialogTitle>
             <AlertDialogDescription>
               {t('pricingPolicy.restrict')} {warning}
+              {billingSettings?.chargePrivateCredentials === false && (
+                <span className="block">{t('billingPage.settings.privateUnpriced')}</span>
+              )}
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter>
+          <AlertDialogFooter className="shrink-0">
             <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
             <AlertDialogAction disabled={disabled} onClick={() => void change(false)}>
               {t('pricingPolicy.applyRestriction')}
@@ -1366,6 +1402,7 @@ function ModelPricesTab({
   const [modelSourceDraft, setModelSourceDraft] = useState<'request' | 'response'>('request')
   const [tierSourceDraft, setTierSourceDraft] = useState<'request' | 'response'>('request')
   const [publicModelPricingDraft, setPublicModelPricingDraft] = useState(false)
+  const [chargePrivateDraft, setChargePrivateDraft] = useState(false)
   const [tierPolicyDialogOpen, setTierPolicyDialogOpen] = useState(false)
   const [confirmTierSourceChange, setConfirmTierSourceChange] = useState(false)
   const [settingsError, setSettingsError] = useState<string | null>(null)
@@ -1377,16 +1414,35 @@ function ModelPricesTab({
   const saved = tierPolicyDialogOpen ? baseline : workbench.billingSettings
   const changedElsewhere =
     tierPolicyDialogOpen &&
-    (['modelSource', 'serviceTierSource', 'publicModelPricing'] as const).some(
-      (key) => saved?.[key] !== workbench.billingSettings?.[key],
-    )
+    (
+      [
+        'modelSource',
+        'serviceTierSource',
+        'allowUnpricedModels',
+        'publicModelPricing',
+        'chargePrivateCredentials',
+      ] as const
+    ).some((key) => saved?.[key] !== workbench.billingSettings?.[key])
   const savedModelSource = saved?.modelSource ?? 'request'
   const savedTierSource = saved?.serviceTierSource ?? 'request'
   const savedPublicModelPricing = saved?.publicModelPricing ?? false
   const modelSourceDirty = modelSourceDraft !== savedModelSource
   const tierSourceDirty = tierSourceDraft !== savedTierSource
   const publicModelPricingDirty = publicModelPricingDraft !== savedPublicModelPricing
-  const settingsDirty = modelSourceDirty || tierSourceDirty || publicModelPricingDirty
+  const chargePrivateDirty =
+    saved?.chargePrivateCredentials !== undefined &&
+    chargePrivateDraft !== saved.chargePrivateCredentials
+  const settingsDirty =
+    modelSourceDirty || tierSourceDirty || publicModelPricingDirty || chargePrivateDirty
+  const settingsBusy = workbench.mutating || workbench.billingSettingsFetching
+  const settingsBlocked =
+    settingsBusy || changedElsewhere || Boolean(workbench.billingSettingsError)
+  const settingsIssue = workbench.billingSettingsError
+    ? t(workbench.billingSettingsError)
+    : (settingsError ?? (changedElsewhere ? t('pricingPolicy.stale') : null))
+  const canRetryRead =
+    workbench.billingSettingsError === 'operationState.unavailable' ||
+    workbench.billingSettingsError === 'operationState.invalid'
   const responseTierDiagnosticsUnavailable =
     Boolean(workbench.billingTierDiagnosticsError) ||
     workbench.billingTierDiagnostics?.supported === false ||
@@ -1429,13 +1485,26 @@ function ModelPricesTab({
   })
   const priceColumns = showSecondary ? 12 : 3
 
+  const editCurrentSettings = () => {
+    const current = workbench.billingSettings
+    if (!current || settingsBusy || workbench.billingSettingsError) return
+    setBaseline(current)
+    setPublicModelPricingDraft(current.publicModelPricing ?? false)
+    setChargePrivateDraft(current.chargePrivateCredentials ?? false)
+    setModelSourceDraft(current.modelSource)
+    setTierSourceDraft(current.serviceTierSource)
+    setSettingsError(null)
+    setTierPolicyDialogOpen(true)
+  }
+
   const saveTierSource = async () => {
-    if (changedElsewhere || workbench.billingSettingsFetching || workbench.mutating) return
+    if (settingsBlocked || !settingsDirty) return
     setSettingsError(null)
     const update: BillingSettingsUpdate = {
       ...(modelSourceDirty ? { modelSource: modelSourceDraft } : {}),
       ...(tierSourceDirty ? { serviceTierSource: tierSourceDraft } : {}),
       ...(publicModelPricingDirty ? { publicModelPricing: publicModelPricingDraft } : {}),
+      ...(chargePrivateDirty ? { chargePrivateCredentials: chargePrivateDraft } : {}),
     }
     try {
       await workbench.updateBillingSettings(update)
@@ -1449,6 +1518,7 @@ function ModelPricesTab({
           modelSource: t('billingPage.settings.modelSource'),
           serviceTierSource: t('billingPage.settings.serviceTierSource'),
           publicModelPricing: t('billingPage.settings.publicModelPricing'),
+          chargePrivateCredentials: t('billingPage.settings.chargePrivateCredentials'),
           allowUnpricedModels: t('pricingPolicy.title'),
           reportTimezone: 'report_timezone',
         }
@@ -1460,8 +1530,8 @@ function ModelPricesTab({
         const confirmed = { ...update }
         for (const key of error.fields) delete confirmed[key]
         setBaseline((previous) => previous && { ...previous, ...confirmed })
-        setConfirmTierSourceChange(false)
       }
+      setConfirmTierSourceChange(false)
       setSettingsError(message)
       toast.error(message)
     }
@@ -1474,7 +1544,7 @@ function ModelPricesTab({
       (workbench.billingTierDiagnostics?.supported &&
         workbench.billingTierDiagnostics.fallbackRequests > 0))
   const requestTierSourceSave = () => {
-    if (confirmTier) {
+    if (confirmTier || chargePrivateDirty) {
       setConfirmTierSourceChange(true)
       return
     }
@@ -1542,6 +1612,12 @@ function ModelPricesTab({
                 {t('billingPage.settings.currentRuntimeSource', {
                   source: `${t(`billingPage.settings.model_${savedModelSource}`)} / ${t(`billingPage.settings.${savedTierSource}`)}`,
                 })}
+                {saved.chargePrivateCredentials !== undefined && (
+                  <span className="text-meta mt-1 block">
+                    {t('billingPage.settings.chargePrivateCredentials')} ·{' '}
+                    {t(saved.chargePrivateCredentials ? 'common.enabled' : 'common.disabled')}
+                  </span>
+                )}
               </p>
             ) : null}
             <p className="text-muted-foreground mt-1 max-w-3xl text-xs leading-5">
@@ -1552,24 +1628,15 @@ function ModelPricesTab({
           </div>
         </div>
         {workbench.billingSettings?.supported &&
-        (supportsRuleScopes || workbench.billingSettings.allowUnpricedModels !== undefined) ? (
+        (supportsRuleScopes ||
+          workbench.billingSettings.allowUnpricedModels !== undefined ||
+          workbench.billingSettings.chargePrivateCredentials !== undefined) ? (
           <Button
             type="button"
             variant="outline"
             className="shrink-0"
-            disabled={
-              workbench.billingSettingsFetching ||
-              workbench.mutating ||
-              Boolean(workbench.billingSettingsError)
-            }
-            onClick={() => {
-              setBaseline(workbench.billingSettings)
-              setPublicModelPricingDraft(savedPublicModelPricing)
-              setModelSourceDraft(savedModelSource)
-              setTierSourceDraft(savedTierSource)
-              setSettingsError(null)
-              setTierPolicyDialogOpen(true)
-            }}
+            disabled={settingsBlocked}
+            onClick={editCurrentSettings}
           >
             <Pencil className="size-4" aria-hidden="true" />
             {t('billingPage.settings.configure')}
@@ -1581,8 +1648,7 @@ function ModelPricesTab({
       {workbench.billingSettingsError ? (
         <div className="mx-4 mb-4 flex flex-wrap items-center gap-2 text-sm sm:mx-5" role="alert">
           <span>{t(workbench.billingSettingsError)}</span>
-          {workbench.billingSettingsError === 'operationState.unavailable' ||
-          workbench.billingSettingsError === 'operationState.invalid' ? (
+          {canRetryRead ? (
             <Button
               type="button"
               variant="text"
@@ -1933,7 +1999,13 @@ function ModelPricesTab({
         >
           <DialogHeader className="shrink-0 border-b p-5 pr-12">
             <DialogTitle>{t('billingPage.settings.dialogTitle')}</DialogTitle>
-            <DialogDescription>{t('billingPage.settings.dialogDescription')}</DialogDescription>
+            <DialogDescription>
+              {t(
+                saved?.chargePrivateCredentials === undefined
+                  ? 'billingPage.settings.runtimeContextDescription'
+                  : 'billingPage.settings.dialogDescription',
+              )}
+            </DialogDescription>
           </DialogHeader>
 
           <div className="grid min-h-0 gap-5 overflow-y-auto p-5">
@@ -1996,6 +2068,26 @@ function ModelPricesTab({
               />
             </div>
 
+            {saved?.chargePrivateCredentials !== undefined && (
+              <div className="border-border flex items-start justify-between gap-3 rounded-md border px-3 py-3">
+                <div className="grid min-w-0 gap-1">
+                  <span className="text-label">
+                    {t('billingPage.settings.chargePrivateCredentials')}
+                  </span>
+                  <span id="private-billing-hint" className="text-muted-foreground text-meta">
+                    {t('billingPage.settings.privateBillingDescription')}
+                  </span>
+                </div>
+                <Switch
+                  checked={chargePrivateDraft}
+                  disabled={workbench.mutating || workbench.billingSettingsLoading}
+                  aria-label={t('billingPage.settings.chargePrivateCredentials')}
+                  aria-describedby="private-billing-hint"
+                  onCheckedChange={setChargePrivateDraft}
+                />
+              </div>
+            )}
+
             <div className="grid gap-2">
               <span className="text-xs font-semibold">
                 {t('billingPage.settings.serviceTierSource')}
@@ -2044,6 +2136,16 @@ function ModelPricesTab({
               <div className="bg-muted/40 text-meta grid gap-2 rounded-md px-3 py-2" role="status">
                 <p className="text-muted-foreground">{t('billingPage.settings.proposedValue')}</p>
                 <dl className="grid gap-1">
+                  {chargePrivateDirty && (
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                      <dt className="text-muted-foreground">
+                        {t('billingPage.settings.chargePrivateCredentials')}
+                      </dt>
+                      <dd className="font-medium">
+                        {t(chargePrivateDraft ? 'common.enabled' : 'common.disabled')}
+                      </dd>
+                    </div>
+                  )}
                   {publicModelPricingDirty ? (
                     <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
                       <dt className="text-muted-foreground">
@@ -2112,17 +2214,11 @@ function ModelPricesTab({
                 {t('billingPage.settings.diagnosticsUnavailable')}
               </p>
             ) : null}
-            {changedElsewhere ? (
-              <p role="alert" className="text-destructive text-sm">
-                {t('pricingPolicy.stale')}
+            {settingsIssue && (
+              <p className="text-destructive text-sm" role="alert">
+                {settingsIssue}
               </p>
-            ) : null}
-            {settingsError || workbench.billingSettingsError ? (
-              <p className="text-destructive text-xs" role="alert">
-                {settingsError ||
-                  (workbench.billingSettingsError && t(workbench.billingSettingsError))}
-              </p>
-            ) : null}
+            )}
           </div>
 
           <DialogFooter className="shrink-0 border-t p-4">
@@ -2134,36 +2230,62 @@ function ModelPricesTab({
             >
               {t('common.cancel')}
             </Button>
-            <Button
-              type="button"
-              disabled={
-                workbench.mutating ||
-                workbench.billingSettingsFetching ||
-                !settingsDirty ||
-                changedElsewhere ||
-                Boolean(workbench.billingSettingsError) ||
-                (tierSourceDirty &&
-                  tierSourceDraft === 'response' &&
-                  workbench.billingTierDiagnosticsFetching)
-              }
-              onClick={requestTierSourceSave}
-            >
-              {workbench.mutating ? (
-                <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-              ) : (
-                <Check className="size-4" aria-hidden="true" />
-              )}
-              {t('billingPage.common.save')}
-            </Button>
+            {canRetryRead ? (
+              <Button
+                type="button"
+                disabled={settingsBusy}
+                onClick={() => void workbench.refreshBillingSettings()}
+              >
+                {t('operationState.retry')}
+              </Button>
+            ) : changedElsewhere && !workbench.billingSettingsError ? (
+              <Button type="button" disabled={settingsBusy} onClick={editCurrentSettings}>
+                {t('billingPage.settings.reload')}
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                disabled={
+                  settingsBlocked ||
+                  !settingsDirty ||
+                  (tierSourceDirty &&
+                    tierSourceDraft === 'response' &&
+                    workbench.billingTierDiagnosticsFetching)
+                }
+                onClick={requestTierSourceSave}
+              >
+                {workbench.mutating ? (
+                  <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Check className="size-4" aria-hidden="true" />
+                )}
+                {t('billingPage.common.save')}
+              </Button>
+            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
       <AlertDialog open={confirmTierSourceChange} onOpenChange={setConfirmTierSourceChange}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('billingPage.settings.confirmResponseTitle')}</AlertDialogTitle>
+        <AlertDialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col">
+          <AlertDialogHeader className="overflow-y-auto wrap-anywhere">
+            <AlertDialogTitle>
+              {t(
+                chargePrivateDirty
+                  ? 'billingPage.settings.confirmPrivateBilling'
+                  : 'billingPage.settings.confirmResponseTitle',
+              )}
+            </AlertDialogTitle>
             <AlertDialogDescription>
+              {chargePrivateDirty && (
+                <span className="block">
+                  {t(
+                    chargePrivateDraft
+                      ? 'billingPage.settings.enablePrivateBilling'
+                      : 'billingPage.settings.disablePrivateBilling',
+                  )}
+                </span>
+              )}
               {confirmTier
                 ? responseTierDiagnosticsUnavailable
                   ? t('billingPage.settings.confirmResponseUnknownDescription')
@@ -2174,13 +2296,14 @@ function ModelPricesTab({
                 : null}
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter>
+          <AlertDialogFooter className="shrink-0">
             <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
-            <AlertDialogAction
-              disabled={changedElsewhere || workbench.mutating || workbench.billingSettingsFetching}
-              onClick={() => void saveTierSource()}
-            >
-              {t('billingPage.settings.confirmResponseAction')}
+            <AlertDialogAction disabled={settingsBlocked} onClick={() => void saveTierSource()}>
+              {t(
+                chargePrivateDirty
+                  ? 'billingPage.common.save'
+                  : 'billingPage.settings.confirmResponseAction',
+              )}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -2241,13 +2364,6 @@ export function ChargeDetailSheet({
         : record.priceSnapshot.responseServiceTierFallback
           ? t('billingPage.common.yes')
           : t('billingPage.common.no'),
-      false,
-    ],
-    [
-      t('billingPage.chargeDetail.amount'),
-      record.amount === null
-        ? t('emptyValue.notRecorded')
-        : formatSignedDetailedCreditAmount(-Math.abs(record.amount)),
       false,
     ],
     [

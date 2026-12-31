@@ -1,5 +1,273 @@
 export const en = {
   common: {
+    privateKeys: {
+      public:
+        'Ordinary keys use only the public pool. Manage dedicated and private pool keys under Private credentials.',
+      dedicated:
+        'Uses only {{name}}. If the account is unavailable, requests cannot switch to other accounts.',
+      pool: 'You can create one private pool key. New accounts join automatically. Requests fail if no account is available.',
+      caution:
+        'Keep this secret. Use it as the Bearer key for CPA requests. Closing this dialog clears the value from view.',
+      reveal: 'Reveal key',
+      revealed: 'Key #{{id}}',
+      hide: 'Hide',
+      create: 'Create pool key',
+      created: 'Created key #{{id}}',
+      rotate: 'Rotate key',
+      rotated: 'Rotated key #{{id}}. Update your clients.',
+      rotateHint:
+        'The old secret stops working immediately. The key ID and groups stay the same. Update clients before the next request.',
+      revoke: 'Revoke pool key',
+      revoked: 'Private pool key revoked.',
+      revokeHint:
+        'The key stops working immediately. Private credentials, dedicated keys and usage history are retained.',
+      missing: 'You have no private pool key yet.',
+    },
+    privateLogin: {
+      add: 'Add account',
+      renew: 'Reauthorize',
+      addHint:
+        'Choose a provider to start. A slot is reserved during authorization. The sign-in page uses your browser’s network.',
+      renewHint:
+        'Sign in as {{name}}. The credential ID, key, enabled setting and binding are preserved.',
+      addAgain: 'Add as new account',
+      addAgainHint:
+        'Kimi cannot verify the original identity. Add a credential and use its new dedicated key. The old credential is retained.',
+      provider: 'Provider',
+      noProviders: 'No providers are available for this sign-in.',
+      start: 'Start authorization',
+      starting: 'Preparing authorization',
+      pending: 'Waiting for authorization',
+      exchanging: 'Completing authorization',
+      complete: 'Authorized. Loading the credential.',
+      error: 'Authorization failed. Start again.',
+      cancelled: 'Authorization cancelled. You can start again.',
+      expired: 'The session expired or was not found. Check your credential list first.',
+      until: 'Expires {{time}}',
+      browser:
+        'Open the authorization page and sign in. Even if the redirect page fails to load, copy the entire URL from the address bar and paste it below.',
+      device:
+        'Open the verification page and enter the code if prompted. Return here when done. Status updates automatically.',
+      deviceCode: 'Device code',
+      open: 'Open authorization page',
+      redirect: 'Full redirect URL',
+      submit: 'Submit redirect',
+      cancel: 'Cancel authorization',
+      cancelHint: 'Closing this panel cancels the pending authorization.',
+    },
+    privateErrors: {
+      signedOut: 'Session expired. Sign in again.',
+      network: 'Network error. Check your connection and verify the current state.',
+      unsupported_provider: 'This provider is no longer available. Choose another.',
+      invalid_callback:
+        'Paste the full redirect URL for this sign-in with a matching state and exactly one code or error.',
+      oauth_denied: 'Authorization was denied. Start again.',
+      account_conflict: 'This account is already linked or differs from the original account.',
+      oauth_session_inactive: 'The authorization state changed. Check its status first.',
+      oauth_session_limit: 'Four sign-ins are already active. Finish or cancel one first.',
+      oauth_start_failed: 'Could not start authorization. Try again later.',
+      oauth_exchange_failed: 'Could not complete authorization. Start again.',
+      device_login_capacity_exhausted: 'Device sign-in capacity is full. Try again later.',
+      account_capacity_exhausted:
+        'No account slots are available. Try later or contact an administrator.',
+      account_service_unavailable:
+        'Service unavailable. Check that the credential is enabled or ask an administrator to check its binding.',
+      api_key_exists: 'This pool key already exists. Use Reveal key.',
+      not_found: 'This item is missing or inaccessible. Refresh the list.',
+      generic: 'Operation unconfirmed. Refresh and check the result before retrying.',
+    },
+    privateStatus: {
+      active: 'Active',
+      disabled: 'Disabled',
+      pending: 'Pending',
+      refreshing: 'Refreshing',
+      error: 'Error',
+      unknown: 'Unknown',
+    },
+    privateCredentials: {
+      workspace: 'Manage your private credentials, client keys and account security.',
+      title: 'Private credentials',
+      description:
+        'Each account has its own dedicated key. A private pool key can use any of your eligible accounts.',
+      close: 'Close',
+      refresh: 'Refresh',
+      loadFailed: 'Could not load private credentials',
+      capabilityError: 'Could not check support for private credentials',
+      empty: 'No private credentials yet',
+      emptyHint: 'After signing in to a provider, view the dedicated key and quota here.',
+      accountId: 'Account ID',
+      enabled: 'Enabled setting',
+      service: 'Availability',
+      available: 'Available',
+      unavailable: 'Unavailable',
+      created: 'Created',
+      unit: 'Unit',
+      limit: 'Limit',
+      unlimited: 'Unlimited',
+      used: 'Used',
+      remaining: 'Remaining',
+      duration: 'Window duration',
+      seconds: '{{value}} s',
+      queued: 'Queued. Waiting for a new snapshot.',
+      observed: 'Loaded a new quota snapshot.',
+      enable: 'Enable credential',
+      disable: 'Disable credential',
+      delete: 'Delete credential',
+      enableHint:
+        'Enable {{name}} again? A cooldown or exhausted quota may still prevent requests.',
+      disableHint:
+        'Disable {{name}}? Its dedicated key will stop working and the pool will skip this account. The slot stays assigned.',
+      deleteHint:
+        'Delete {{name}} and its quota snapshot? This immediately revokes its dedicated key and releases its slot. The pool key is retained.',
+      changed: 'Private credentials updated.',
+    },
+    keyScope: {
+      none: 'No keys',
+      replaceAction: 'Replace ordinary keys',
+      replaceDescription:
+        'Enter one ordinary key per line. Retained keys keep their owner and groups. New keys have no group restrictions by default.',
+      noGroups: 'No extra group limits',
+      byKey: 'Varies by key',
+      type: 'Key type',
+      all: 'All key types',
+      public: 'Public key',
+      dedicated: 'Dedicated key',
+      private_pool: 'Private pool key',
+      publicHint: 'Uses only the public credential pool.',
+      dedicatedHint:
+        'Uses one private credential. Deleting that credential revokes this key. The owner is fixed.',
+      private_poolHint:
+        'Uses only the owner’s eligible credentials. An empty pool has no public fallback. Only the owner can revoke the key.',
+      privateHint:
+        'Groups can only narrow this key’s scope. Deleting the last group blocks the key until you choose a group or explicitly clear the restriction.',
+      rotateHint:
+        'Changing the secret immediately invalidates the old value. Renaming keeps it valid.',
+      prefix: 'The prefix is reserved for a different key type. Choose another value.',
+      replace:
+        'Replace only ordinary keys. Omitted ordinary keys will be revoked. Dedicated and pool keys stay unchanged.',
+      blocked: 'Group blocked',
+      removed: 'Last group removed',
+      choose: 'Choose a group or explicitly clear the restriction.',
+      restoreChannels:
+        'Last channel removed. Clear the block and restore the original credential scope',
+      restoreModels:
+        'Last model group removed. Clear the block and restore the original model scope',
+    },
+    ownership: {
+      kind: 'Ownership',
+      all: 'All ownership',
+      public: 'Public',
+      private: 'Private',
+      owner: 'Owner',
+      allUsers: 'All owners',
+      dedicated: 'Dedicated key',
+      builtinQuota: 'Built-in quota collection',
+      settings: 'Credential settings',
+      saveLimits: 'Save concurrency limits',
+      readOnly:
+        'Private credentials allow status and concurrency changes. Manage the proxy in Overview. Only the owner can renew authorization.',
+      fixed: 'Release the fixed proxy in Overview before editing the original proxy URL.',
+      partial: 'Processed {{total}} credentials. {{failed}} failed. Refresh to verify.',
+      download:
+        'Download the private credential file for {{name}}? It contains sensitive authorization data. Store it securely.',
+      delete:
+        'Delete {{name}} owned by {{owner}}? This revokes the dedicated key and releases its proxy slot. The pool key is retained.',
+      deleteMany:
+        'Delete {{count}} selected credentials? This revokes dedicated keys and releases proxy slots for {{privateCount}} private credentials.',
+      refresh: 'Refresh matches',
+      scope: 'Refresh eligible enabled credentials within the {{count}} matching records.',
+      enabled: 'Enable user',
+      disable: 'Disable {{name}}?',
+      disableHint:
+        'Saving ends sessions, cancels pending logins and suspends all keys for this user. Proxy bindings remain. Sign in again after reactivation.',
+      deleteUser:
+        'Delete {{name}}? This revokes all their keys and private credentials and releases their proxy slots.',
+    },
+    assignment: {
+      proxy: 'Fixed proxy',
+      all: 'All proxies',
+      choose: 'Choose a proxy',
+      none: 'No assignment',
+      preferred: 'First login preference',
+      bound: 'Bound',
+      unbound: 'Unbound',
+      reserved: 'Reserved for login',
+      mixed: 'Mixed bindings',
+      inherited: 'Matched by configuration',
+      configured: 'Using configured route',
+      accounts: 'Private credentials · {{count}}',
+      until: 'Reserved until {{time}}',
+      remaining: '{{count}} free',
+      assign: 'Assign proxy',
+      prefer: 'Set preference',
+      release: 'Release binding',
+      hold: 'Release and pause logins',
+      move: 'Route this credential through the selected proxy and cancel any pending renewal for it.',
+      moveUser:
+        'Move all private credentials for this user to one proxy and cancel pending logins. If capacity is insufficient, nothing changes.',
+      preferenceHint:
+        'Set a preference for the first login without using a slot. Pending logins will be cancelled.',
+      releaseUser:
+        'Release all bindings, cancel pending logins and suspend new authorizations until a proxy is assigned again.',
+      releasePrivate: 'Free the slot and suspend this credential until it is reassigned.',
+      releasePublic:
+        'Restore the configured, inherited or direct route. A matching pool route still occupies a slot.',
+      updated: 'Proxy assignment updated.',
+      reload: 'Assignment saved, but reload failed. Check the binding before retrying.',
+      unsupported: 'This backend does not support fixed proxy assignments.',
+    },
+    pool: {
+      confirmChange: 'Change proxies in use?',
+      healthStatus: 'Health · {{status}}',
+      description:
+        'Each credential uses one slot. New logins reserve a slot. Higher priority breaks ties between available proxies with equal load.',
+      health: '{{total}} proxies · {{healthy}} healthy · {{failed}} failed',
+      usage: '{{credentials}} bound · {{reserved}} reserved · {{capacity}} total slots',
+      breakdown:
+        '{{publicCredentials}} public · {{privateCredentials}} private · {{remaining}} available',
+      checks: 'Consecutive failures {{failures}} / {{threshold}}',
+      load: '{{value}}% load',
+      free: '{{reserved}} reserved · {{remaining}} free',
+      slots: 'Used / capacity',
+      capacity: 'Credential slots',
+      threshold: 'Failure threshold',
+      interval: 'Check interval (seconds)',
+      defaultCapacity: '4 for SOCKS5, 0 for HTTP',
+      settingsHint:
+        'Zero slots stops new assignments. A zero interval turns scheduled checks off. One failure stops new assignments. Reaching the threshold suspends existing traffic.',
+      editWarning:
+        'Disabling suspends bound credentials. Changing the URL affects all explicit assignments and cancels affected logins. Reducing capacity preserves bindings.',
+      invalid:
+        'Enter integers. Slots 0–1,000,000, threshold 1–100, interval 0 or 10–86,400 seconds.',
+      http: 'HTTP and HTTPS proxies support zero slots only.',
+      import: 'Import proxies',
+      batch: 'Edit selected',
+      batchCount: 'Edit {{count}} proxies',
+      batchTest: 'Test selected',
+      batchHint:
+        'Fill in only the settings to change. If any update fails, the entire batch is rolled back.',
+      importHint:
+        'One socks5 or socks5h URL per line, with host and port. Percent-encode reserved characters in credentials. Limit 1,000 lines and 2 MiB.',
+      lines: 'Proxy URLs',
+      lineLimit: 'Enter 1–1,000 lines.',
+      report: '{{imported}} imported · {{duplicates}} duplicates · {{failed}} failed',
+      line: 'Line {{line}}',
+      duplicate: 'Duplicate address',
+      badUrl: 'Invalid SOCKS5 URL',
+      noChange: 'Choose at least one setting.',
+      keep: 'Leave unchanged',
+      updated: 'Updated {{count}} proxies.',
+      tested: '{{passed}} passed · {{failed}} failed',
+      selected: '{{count}} proxies selected',
+      limit: 'Select up to 1,000 proxies.',
+      all: 'Select all proxies',
+      select: 'Select proxy {{name}}',
+      disable: 'Disable proxy?',
+      disableHint: 'Disabling {{name}} affects bound credentials and pending logins.',
+      inUse: 'Release active bindings and reservations before deleting.',
+      unavailable: 'Proxy unavailable or full. Existing bindings are unchanged.',
+      copyFailed: 'Copy failed. Check clipboard permissions.',
+    },
     sessionSupport: {
       failed: 'Could not check whether this server supports session lookup.',
       disabled: 'Session lookup is disabled on this server.',
@@ -129,7 +397,7 @@ export const en = {
       title: 'User billing multiplier',
       custom: 'Custom multiplier',
       default: 'Default ×1',
-      hint: '0.8 gives a 20% discount. Zero is free. Balance, period limits and pricing policies still apply. Turn off to restore the default.',
+      hint: 'Applies to standard billing only. A rate of 0.8 gives a 20% discount and 0 is free. Balance checks, period limits and pricing policies still apply. Turn off to restore the default.',
       invalid: 'Enter a non-negative billing multiplier.',
       unconfirmed: 'User submitted. Refresh to verify the multiplier.',
     },
@@ -171,9 +439,9 @@ export const en = {
     chargeAudit: {
       freeMultiplier: '×0 (free)',
       filter: 'Cost diagnostic',
-      all: 'All charges',
+      all: 'All billing records',
       unpriced_model: 'No price configured',
-      zero_price: 'Matched rule, zero charge',
+      zero_price: 'Matched rule, zero usage value',
       any: 'All flagged charges',
       legacy: 'Diagnostic filters unavailable on this server.',
       fallback: 'Expression failed. Price columns were used.',
@@ -207,15 +475,15 @@ export const en = {
       applyRestriction: 'Restrict calls',
       saved: 'Saved the policy for unpriced models.',
       allow:
-        'While enabled, usage without a matching price is billed at zero and marked unpriced_model. Turn off to limit user-owned keys to priced routes.',
+        'Requests without a matching price are recorded at zero and marked unpriced_model. Turn off to restrict user keys with standard billing to priced routes.',
       restrict:
-        'User-owned keys skip unpriced routes, including ACP plugins. Priced routes and explicit zero prices remain available. If none qualify, Home returns model_not_found. Unassigned keys are unaffected.',
+        'User keys with standard billing skip unpriced routes, including ACP plugins. Explicit zero prices remain available. Home returns model_not_found if no route qualifies. Unassigned keys are unaffected.',
       upgrade: 'This build only stores the setting. Upgrade all Home dispatch nodes to enforce it.',
       unknown: 'Enforcement is unverified on this build. Check all Home nodes.',
       nodeOnly:
         'This Home node supports the restriction. Check every other scheduling node. Older versions may still allow unpriced requests.',
       confirm: 'Restrict unpriced models?',
-      stale: 'Settings changed. Reopen to review.',
+      stale: 'Billing settings have changed. Load the latest settings before editing.',
     },
     operationState: {
       retry: 'Retry',
@@ -616,6 +884,11 @@ export const en = {
           'Showing the public catalog. Model access for your account keys is unavailable. Reason: {{message}}',
       },
       access: {
+        credentials: {
+          title: 'Model access depends on credentials',
+          description:
+            'Your {{keys}} keys can each use the models allowed by their credentials and groups. A dedicated key uses one account. A private pool key uses only your eligible accounts.',
+        },
         noApiKeys: {
           title: 'No API keys yet',
           description:
@@ -814,7 +1087,8 @@ export const en = {
       },
       billing: {
         title: 'Usage report',
-        description: 'Review your balance, recent spend, model ranking, and charge records.',
+        description:
+          'Review your balance, public and private usage, and the credits deducted for each request.',
         empty: 'No usage data in the selected range.',
         actions: {
           refresh: 'Refresh report',
@@ -831,13 +1105,13 @@ export const en = {
           monthSpend: 'This month',
         },
         topModels: {
-          title: 'Top models',
+          title: 'Top models by usage value',
           empty: 'No model usage yet.',
           requests: '{{count}} requests',
         },
         records: {
-          title: 'Recent charges',
-          empty: 'No charge records in the selected range.',
+          title: 'Usage details',
+          empty: 'No usage records in the selected range.',
           columns: {
             time: 'Time',
             provider: 'Provider',
@@ -992,16 +1266,35 @@ export const en = {
       },
     },
     billingPage: {
+      metering: {
+        today: 'Usage today',
+        month: 'Usage this month',
+        range: 'Usage and debits for this period',
+        total: 'Total usage value',
+        public: 'Public usage',
+        private: 'Private usage',
+        debited: 'Balance debited',
+        value: 'Usage value',
+        independent: 'Independent usage',
+        scope: 'Billing mode',
+        standard: 'Standard billing',
+        multiplier: 'Effective multiplier',
+        breakdownHint:
+          'Private usage includes all dedicated and private pool requests, including those billed at standard rates. Public usage includes older records with no key type.',
+        trendHint:
+          'Request counts include independent usage. Trend and ranking amounts cover standard billing only.',
+        tokens: 'Tokens',
+      },
       disconnected: {
         title: 'Connect a management runtime',
         description:
-          'Connect the Management API to view financial overview, charge records, balance records, and model prices.',
+          'Connect the Management API to view the financial overview, billing records, balance history and model prices.',
         action: 'Connect management',
       },
       header: {
         title: 'Billing & Reports',
         description:
-          'Review Home multi-user billing: charge facts, balance records, and model prices.',
+          'Review usage, billing records and balance changes by user. Manage billing rules and model prices.',
       },
       actions: {
         refresh: 'Refresh current view',
@@ -1014,7 +1307,7 @@ export const en = {
       tabs: {
         label: 'Billing views',
         overview: 'Overview',
-        charges: 'Charge records',
+        charges: 'Billing records',
         balanceRecords: 'Balance records',
         modelPrices: 'Model prices',
       },
@@ -1062,13 +1355,23 @@ export const en = {
         currentRuntimeSource: 'Price rules currently use the {{source}}',
         runtimeContextDescription:
           'The model ID source and Tier source determine how future requests match price rules.',
-        configure: 'Configure price matching',
+        configure: 'Configure billing',
         publicModelPricing: 'Show model catalog pricing when signed out',
+        chargePrivateCredentials: 'Charge for private credentials',
+        privateBillingDescription:
+          'When enabled, dedicated and private pool keys follow the same rules as ordinary keys. When disabled, Home records usage at list prices without applying user multipliers, debiting credits or starting or consuming spending windows.',
+        confirmPrivateBilling: 'Change billing for private credentials?',
+        enablePrivateBilling:
+          'New requests will use the balance checks, spending limits, user multiplier and unpriced model policy. Insufficient credits or budget may block requests. Home uses the request time reported by CPA and keeps past charges unchanged.',
+        disablePrivateBilling:
+          'New requests will be metered at list prices, even with no balance or remaining budget. Home uses the request time reported by CPA. Earlier charges stay in their original spending periods.',
+        privateUnpriced:
+          'Private keys with independent usage are exempt. Unpriced requests have zero usage value.',
         publicModelPricingDescription:
           'When enabled, anonymous visitors can view model price ladders, tool pricing, and availability metrics on the public model catalog without signing in.',
-        dialogTitle: 'Configure global billing matching',
+        dialogTitle: 'Global billing settings',
         dialogDescription:
-          'Choose which model ID and Tier determine the price and whether visitors can see prices.',
+          'Configure price matching, catalog visibility and billing for private credentials.',
         defaultBadge: 'Default',
         requestOptionDescription:
           'Use the Tier sent by the client. This is stable and works with providers that do not return a response Tier.',
@@ -1091,7 +1394,10 @@ export const en = {
         legacyModeHint:
           'This backend exposes flat-price rules only. Tier, context-band, and tier-source controls are hidden.',
         unsupported: 'This backend does not expose billing matching source settings.',
-        saved: 'Billing matching settings saved.',
+        saved: 'Billing settings saved.',
+        conflict:
+          'Billing settings changed elsewhere. Your changes were not saved. Review the latest settings before retrying.',
+        reload: 'Discard draft and reload',
         noResponseTierWarning:
           'The latest {{count}} eligible requests contain no response-tier data. Response mode would fall back to the request tier for all of them.',
         fallbackSummary:
@@ -1124,9 +1430,9 @@ export const en = {
       overview: {
         empty: 'No financial overview data in the selected range.',
         metrics: {
-          totalChargeAmount: 'Total charges',
+          totalChargeAmount: 'Standard charges',
           totalRechargeAmount: 'Total recharges',
-          totalDeductAmount: 'Total deductions',
+          totalDeductAmount: 'Manual deductions',
           totalBalance: 'User balance total',
           activeUsers: 'Active users',
           financeSummary: 'Finance overview',
@@ -1139,7 +1445,7 @@ export const en = {
           cacheTokens: 'Cache tokens',
         },
         trend: {
-          title: 'Charge trend',
+          title: 'Standard charges over time',
           empty: 'No trend data.',
           requests: '{{count}} requests',
         },
@@ -1151,8 +1457,8 @@ export const en = {
         },
       },
       charges: {
-        title: 'Charge records',
-        empty: 'No charge records in the selected range.',
+        title: 'Billing records',
+        empty: 'No billing records in the selected range.',
         tokenSummary: 'In {{input}} / Out {{output}} / Cache {{cache}}',
         tokenSummaryCacheSplit:
           'In {{input}} / Out {{output}} / Cache R {{cacheRead}} / W {{cacheWrite}}',
@@ -1164,13 +1470,14 @@ export const en = {
           model: 'Model',
           request: 'Request ID',
           tokens: 'Tokens',
-          amount: 'Charge amount',
+          amount: 'Usage value',
           balanceAfter: 'Balance after',
         },
       },
       chargeDetail: {
-        title: 'Charge detail',
-        description: 'Review the charge fact, token details, price snapshot, and balance change.',
+        title: 'Billing details',
+        description:
+          'Review the key type, billing mode, usage value, balance debit and price snapshot.',
         requestId: 'Request ID',
         user: 'User',
         key: 'Client key',
@@ -3256,7 +3563,7 @@ export const en = {
         creditsHint: 'Client keys bound to this user are blocked when credits are 0 or lower.',
         creditsUnlimited: 'Unlimited total balance',
         creditsUnlimitedHint:
-          'The total balance is not enforced or deducted; enabled period limits still apply.',
+          'Skip balance checks and debits. Enabled period limits still apply to standard billing.',
         creditsUnlimitedCreditsHint:
           'Unlimited mode is on: the stored balance is preserved but not enforced.',
         timezone: 'Timezone',
@@ -3285,7 +3592,7 @@ export const en = {
       periodLimits: {
         sectionTitle: 'Period limits',
         sectionHint:
-          'Enabled windows are enforced together for every client key owned by this user.',
+          'All enabled limits apply together to standard billing. Independent private usage neither starts a spending window nor uses its budget.',
         unsupportedForm:
           'This runtime does not expose period-limit management. Period-limit fields will not be sent.',
         unsupportedDetail: 'This runtime does not expose period-limit status.',
@@ -3302,7 +3609,7 @@ export const en = {
           sliding: 'Sliding',
           calendar: 'Calendar',
         },
-        zeroLimitWarning: 'A limit of 0 blocks new requests immediately.',
+        zeroLimitWarning: 'A limit of 0 immediately blocks new requests under standard billing.',
         weekResetDay: 'Week starts on',
         weekResetHour: 'Week start hour (0–23)',
         weekDays: {
@@ -3441,6 +3748,8 @@ export const en = {
         detailChannelsHint:
           'With nothing selected, this model binding inherits the credential scope of the client key; selections restrict dispatch to the chosen scopes.',
         detailChannelsInherit: 'Inherits key scope',
+        detailChannelsRemoved:
+          'The last credential scope was deleted. This binding no longer grants model access. Select a new scope or enable inheritance.',
         unsupportedTitle: 'Access scopes are not available',
         unsupportedDescription:
           'This runtime does not expose credential scope or model scope routes. Users and client keys remain visible without inventing scope data.',
@@ -3599,6 +3908,12 @@ export const en = {
         user: 'Delete user "{{name}}"? This will not automatically delete global credentials.',
         key: 'Delete client key {{name}}? Linked clients will stop working immediately.',
         group: 'Delete scope "{{name}}"? Bound keys will lose this scope reference.',
+        lastPublicGroup:
+          'Some public keys will lose their last scope of this type. Their access may expand.',
+        lastPrivateGroup:
+          'Some dedicated or private pool keys will lose their last scope of this type. They will be blocked until an administrator updates their scopes.',
+        lastModelChannel:
+          'Some model bindings will lose their last credential scope. They will stop granting access until an administrator selects a scope or enables inheritance.',
         credentialBinding: 'Remove the binding for “{{name}}” from “{{group}}”?',
         detail: 'Delete binding "{{name}}"?',
       },
@@ -4680,8 +4995,7 @@ export const en = {
       },
       proxyPools: {
         title: 'Proxy pool',
-        description:
-          'Maintain reusable proxy records and test connectivity. This version does not change runtime outbound routing.',
+        description: 'Manage proxy records and test connectivity.',
         empty:
           'No proxy records yet. Create a proxy record to maintain proxy URLs and test connectivity here.',
         error: 'Unable to load the proxy pool. Check whether the backend route is available.',
@@ -4723,8 +5037,7 @@ export const en = {
         sheet: {
           createTitle: 'New proxy record',
           editTitle: 'Edit proxy record',
-          description:
-            'Proxy records are for shared maintenance and connectivity tests. They do not participate in runtime routing in this version.',
+          description: 'Manage the proxy address and connection settings.',
         },
         form: {
           identity: 'Proxy information',
@@ -4733,12 +5046,8 @@ export const en = {
           url: 'Proxy URL',
           urlHint: 'Supports http, https, socks5, or socks5h URLs.',
           recordState: 'Record state',
-          recordStateHint:
-            'The enabled state only marks whether this record is available; it does not mean the runtime will select this proxy.',
           enabled: 'Enabled state',
           priority: 'Priority',
-          priorityHint:
-            'Stored integer value; it does not affect runtime proxy priority or outbound routing in this version.',
           scope: 'Scope',
           note: 'Note',
         },

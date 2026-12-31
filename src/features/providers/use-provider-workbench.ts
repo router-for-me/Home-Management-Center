@@ -200,6 +200,7 @@ export function useProviderWorkbench(modelDefinitionChannel?: ProviderModelChann
   })
 
   return {
+    home,
     acpCatalog: home ? acpCatalog : null,
     connected,
     checking,

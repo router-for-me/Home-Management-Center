@@ -24,7 +24,11 @@ export type BillingRankItem = {
 
 export type BillingOverview = {
   range: BillingDateRange
-  totalChargeAmount: number
+  totalChargeAmount: number | null
+  totalUsageAmount: number | null
+  privateUsageAmount: number | null
+  publicUsageAmount: number | null
+  debitedAmount: number | null
   totalRechargeAmount: number
   totalDeductAmount: number
   totalBalance: number
@@ -77,6 +81,9 @@ export type BillingTokenBuckets = {
 
 export type DiagnosticFilter = 'all' | 'unpriced_model' | 'zero_price' | 'any'
 export type ChargeRecord = {
+  keyType: string | null
+  billingScope: string | null
+  debitedAmount: number | null
   costDiagnostic: string | null
   hasDiagnostic: boolean
   diagnosticInferred: boolean
@@ -169,6 +176,7 @@ export type BillingSettings = {
   serviceTierSource: BillingServiceTierSource
   reportTimezone: string
   publicModelPricing?: boolean
+  chargePrivateCredentials?: boolean
   allowUnpricedModels?: boolean | null
   supported: boolean
   raw: unknown
@@ -179,6 +187,7 @@ export type BillingSettingsUpdate = {
   serviceTierSource?: BillingServiceTierSource
   reportTimezone?: string
   publicModelPricing?: boolean
+  chargePrivateCredentials?: boolean
   allowUnpricedModels?: boolean
 }
 

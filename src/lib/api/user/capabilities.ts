@@ -8,6 +8,7 @@ type UserCapabilities = {
   emailVerification: boolean
   passwordRecovery: boolean
   modelCatalog: boolean
+  oauthProviders?: string[]
   serverInfo: {
     homeVersion: string | null
     homeCommit: string | null
@@ -69,6 +70,16 @@ export function normalizeUserCapabilities(value: unknown): UserCapabilities {
     // hides the catalog rather than calling a route that is not there and having
     // to tell a 404 apart from an outage.
     modelCatalog: readBoolean(capabilities, ['model_catalog', 'modelCatalog']),
+    // An empty list disables new logins but still allows managing existing accounts.
+    ...(Array.isArray(record.oauth_providers) && {
+      oauthProviders: [
+        ...new Set(
+          record.oauth_providers.flatMap((provider) =>
+            typeof provider === 'string' && provider.trim() ? [provider.trim()] : [],
+          ),
+        ),
+      ],
+    }),
     serverInfo: {
       homeVersion: readString(serverInfo, ['home_version', 'homeVersion']),
       homeCommit: readString(serverInfo, ['home_commit', 'homeCommit']),

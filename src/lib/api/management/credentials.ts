@@ -1,11 +1,39 @@
 import type { AxiosProgressEvent, AxiosResponse } from 'axios'
 
 import { createManagementClient, toManagementApiError } from '@/lib/api/management/client'
+import { normalizeCredentialProxy } from '@/lib/api/management/proxy-pools'
 import type { ManagementSessionInput } from '@/lib/api/management/types'
 
 type UnknownRecord = Record<string, unknown>
 
-export type CredentialStatusFilter = 'all' | 'active' | 'disabled' | 'unavailable'
+export type CredentialStatusFilter =
+  | 'all'
+  | 'active'
+  | 'disabled'
+  | 'unavailable'
+  | 'error'
+  | 'pending'
+  | 'refreshing'
+  | 'unknown'
+export type CredentialFilters = {
+  ownership?: 'public' | 'private'
+  userId?: number
+  proxyId?: string
+  provider?: string
+  status?: string
+}
+
+export function credentialFilterParams(filters?: CredentialFilters) {
+  if (!filters) return {}
+  const { ownership, userId, proxyId, provider, status } = filters
+  return {
+    ...(ownership && { ownership }),
+    ...(userId !== undefined && { user_id: userId }),
+    ...(proxyId && { proxy_id: proxyId }),
+    ...(provider && { provider }),
+    ...(status && { status }),
+  }
+}
 
 export const MAX_CREDENTIAL_WEIGHT = 1_000_000
 
@@ -21,6 +49,11 @@ const RESERVED_METADATA_FIELDS = new Set([
   'version',
   'max_in_flight',
   'max_in_flight_by_model',
+  'ownership',
+  'user_id',
+  'api_key_id',
+  'proxy_id',
+  'effective_proxy_id',
 ])
 
 export function isEditableCredentialMetadataPath(path: string) {
@@ -122,6 +155,14 @@ export type VertexImportResult = {
 }
 
 export type CredentialResource = {
+  ownership?: 'private' | 'public'
+  userId?: number | null
+  username?: string | null
+  apiKeyId?: number | null
+  proxyId?: string | null
+  proxyName?: string | null
+  effectiveProxyId?: string | null
+  filters?: CredentialFilters
   refreshUnsupported?: boolean
   supportsQuota?: boolean
   quotaProvider?: string | null
@@ -608,6 +649,7 @@ function createSelector(record: UnknownRecord, index: number) {
 }
 
 function getStatusSelector(resource: CredentialResource) {
+  if (resource.ownership && typeof resource.selector.id === 'string') return resource.selector.id
   return (
     resource.name ??
     resource.authIndex ??
@@ -868,6 +910,7 @@ function createOAuthCallbackPayload(input: CredentialOAuthCallbackInput) {
 export function normalizeCredentialResource(
   record: UnknownRecord,
   index: number,
+  filters?: CredentialFilters,
 ): CredentialResource {
   const id = readString(record, 'id')
   const authIndex = readString(record, 'auth_index')
@@ -880,6 +923,15 @@ export function normalizeCredentialResource(
 
   return {
     id: `${provider}:${identifier}`,
+    ownership:
+      record.ownership === 'private' || record.ownership === 'public'
+        ? record.ownership
+        : undefined,
+    userId: readNumber(record, 'user_id'),
+    username: readString(record, 'username'),
+    apiKeyId: readNumber(record, 'api_key_id'),
+    ...normalizeCredentialProxy(record),
+    filters,
     refreshUnsupported:
       !readBoolean(record, 'use_siwc') &&
       ['apikey', 'api_key', 'api-key', 'provider_api_key'].includes(
@@ -1381,8 +1433,23 @@ function normalizeCredentialConcurrencyPolicy(
 }
 
 function createFieldsPayload(resource: CredentialResource, input: CredentialMetadataPatch) {
+  if (
+    resource.ownership === 'private' &&
+    Object.keys(input).some(
+      (key) => !['maxInFlight', 'maxInFlightByModel', 'concurrencyVersion'].includes(key),
+    )
+  ) {
+    throw new Error('private_credential')
+  }
+  if (
+    resource.proxyId &&
+    (input.proxyUrl !== undefined ||
+      Object.keys(input.customFields ?? {}).some((key) => /^proxy[-_]url$/i.test(key.trim())))
+  ) {
+    throw new Error('credential_proxy_assigned')
+  }
   const payload: UnknownRecord = {
-    name: getStatusSelector(resource),
+    ...(!resource.ownership && { name: getStatusSelector(resource) }),
     ...resource.selector,
   }
 
@@ -1474,20 +1541,23 @@ function createFieldsPayload(resource: CredentialResource, input: CredentialMeta
   return payload
 }
 
-function createDownloadParams(resource: CredentialResource) {
-  return resource.selector
+function credentialSelection(resource: CredentialResource) {
+  return { ...credentialFilterParams(resource.filters), ...resource.selector }
 }
 
 export async function fetchCredentialSnapshot(
   session: ManagementSessionInput,
+  filters?: CredentialFilters,
 ): Promise<CredentialsSnapshot> {
   const client = createManagementClient(session)
-  const response = await client.get<unknown>('/credentials')
+  const response = await client.get<unknown>('/credentials', {
+    params: credentialFilterParams(filters),
+  })
 
   return {
     fetchedAt: new Date().toISOString(),
     resources: readFiles(response.data).map((record, index) =>
-      normalizeCredentialResource(record, index),
+      normalizeCredentialResource(record, index, filters),
     ),
   }
 }
@@ -1717,10 +1787,14 @@ export async function updateCredentialStatus(
   disabled: boolean,
 ) {
   const client = createManagementClient(session)
-  await client.patch('/credentials/status', {
-    name: getStatusSelector(resource),
-    disabled,
-  })
+  await client.patch(
+    '/credentials/status',
+    {
+      name: getStatusSelector(resource),
+      disabled,
+    },
+    { params: credentialFilterParams(resource.filters) },
+  )
 }
 
 export async function updateCredentialMetadata(
@@ -1729,7 +1803,9 @@ export async function updateCredentialMetadata(
   input: CredentialMetadataPatch,
 ) {
   const client = createManagementClient(session)
-  await client.patch('/credentials/fields', createFieldsPayload(resource, input))
+  await client.patch('/credentials/fields', createFieldsPayload(resource, input), {
+    params: credentialFilterParams(resource.filters),
+  })
 }
 
 // The cooldown route is keyed by the stable Home auth UUID (`id`), not the
@@ -1775,7 +1851,7 @@ export async function deleteCredentialResource(
 ) {
   const client = createManagementClient(session)
   await client.delete('/credentials', {
-    params: resource.selector,
+    params: credentialSelection(resource),
   })
 }
 
@@ -1818,9 +1894,10 @@ export async function fetchCredentialRawMetadata(
   session: ManagementSessionInput,
   resource: CredentialResource,
 ): Promise<UnknownRecord> {
+  if (resource.ownership === 'private') throw new Error('private_credential')
   const client = createManagementClient(session)
   const response = await client.get<unknown>('/credentials/download', {
-    params: createDownloadParams(resource),
+    params: credentialSelection(resource),
   })
   if (typeof response.data === 'string') {
     const parsed: unknown = JSON.parse(response.data)
@@ -1837,7 +1914,7 @@ export async function downloadCredentialResource(
 ) {
   const client = createManagementClient(session)
   const response = await client.get<Blob>('/credentials/download', {
-    params: createDownloadParams(resource),
+    params: credentialSelection(resource),
     responseType: 'blob',
   })
 

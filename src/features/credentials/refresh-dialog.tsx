@@ -10,16 +10,26 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { toManagementApiError } from '@/lib/api/management/client'
+import type { RefreshTarget } from '@/lib/api/management/credential-actions'
+import type { CredentialFilters } from '@/lib/api/management/credentials'
 import { operationErrorKey } from '@/lib/api/management/operation'
 
 import type { useCredentialWorkbench } from './use-credential-workbench'
 
 export function RefreshDialog({
   refresh,
+  filters,
+  targets,
+  filtered,
+  count,
   open,
   close,
 }: {
   refresh: ReturnType<typeof useCredentialWorkbench>['refreshTokens']
+  filters?: CredentialFilters
+  targets?: RefreshTarget[]
+  filtered: boolean
+  count: number
   open: boolean
   close: () => void
 }) {
@@ -40,8 +50,12 @@ export function RefreshDialog({
         className="max-h-[90dvh] overflow-auto"
       >
         <DialogHeader>
-          <DialogTitle>{t('credentialActions.refreshAll')}</DialogTitle>
-          <DialogDescription>{t('credentialActions.scope')}</DialogDescription>
+          <DialogTitle>
+            {t(filtered ? 'ownership.refresh' : 'credentialActions.refreshAll')}
+          </DialogTitle>
+          <DialogDescription>
+            {filtered ? t('ownership.scope', { count }) : t('credentialActions.scope')}
+          </DialogDescription>
         </DialogHeader>
         {refresh.isPending ? (
           <p role="status">{t('credentialActions.refreshing')}</p>
@@ -81,7 +95,10 @@ export function RefreshDialog({
             {t(refresh.isIdle ? 'common.cancel' : 'close')}
           </Button>
           {refresh.isIdle ? (
-            <Button onClick={() => refresh.mutate({ all: true })}>
+            <Button
+              disabled={!count || targets?.length === 0}
+              onClick={() => refresh.mutate(targets ?? { all: true, filters })}
+            >
               {t('operationState.confirm')}
             </Button>
           ) : null}

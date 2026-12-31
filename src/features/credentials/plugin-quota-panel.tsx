@@ -49,8 +49,10 @@ export function PluginQuotaPanel({
   return (
     <>
       <section className="mb-4 grid min-w-0 gap-3 rounded-md border p-3 text-sm">
-        <h3 className="font-semibold">{t('pluginQuota.title')}</h3>
-        {providers.isLoading ? (
+        <h3 className="font-semibold">
+          {t(resource.ownership === 'private' ? 'ownership.builtinQuota' : 'pluginQuota.title')}
+        </h3>
+        {resource.ownership === 'private' ? null : providers.isLoading ? (
           <p>{t('operationState.loading')}</p>
         ) : providers.error ? (
           <div className={filterActionsClassName}>

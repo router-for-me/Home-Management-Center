@@ -91,7 +91,11 @@ export function ScopeModelIdentity({
           </span>
         )}
         <code
-          className={name ? 'text-code text-muted-foreground truncate' : 'text-code truncate'}
+          className={
+            name
+              ? 'text-code text-muted-foreground truncate'
+              : 'text-code max-sm:line-clamp-3 max-sm:wrap-anywhere max-sm:whitespace-normal sm:truncate'
+          }
           title={modelId}
         >
           {modelId}

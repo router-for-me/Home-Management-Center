@@ -175,8 +175,15 @@ export function normalizeBillingOverview(value: unknown): BillingOverview {
 
   return {
     range: normalizeBillingRange(overview.range),
-    totalChargeAmount:
-      readNumber(overview, ['total_charge_amount', 'totalChargeAmount', 'charge_amount']) ?? 0,
+    totalChargeAmount: readNumber(overview, [
+      'total_charge_amount',
+      'totalChargeAmount',
+      'charge_amount',
+    ]),
+    totalUsageAmount: readNumber(overview, ['total_usage_amount']),
+    privateUsageAmount: readNumber(overview, ['private_usage_amount']),
+    publicUsageAmount: readNumber(overview, ['public_usage_amount']),
+    debitedAmount: readNumber(overview, ['debited_amount']),
     totalRechargeAmount:
       readNumber(overview, ['total_recharge_amount', 'totalRechargeAmount', 'recharge_amount']) ??
       0,
@@ -305,6 +312,9 @@ export function normalizeChargeRecord(value: unknown, index = 0): ChargeRecord {
 
   return {
     costDiagnostic: inferUnpriced ? 'unpriced_model' : declared,
+    keyType: readString(record, ['key_type']),
+    billingScope: readString(record, ['billing_scope']),
+    debitedAmount: readNumber(record, ['debited_amount']),
     diagnosticInferred: inferUnpriced || record.cost_diagnostic_inferred === true,
     hasDiagnostic,
     authIndex: readString(record, ['auth_index']),
@@ -550,8 +560,11 @@ export function unpricedDispatchSupport(
 }
 
 export function billingSettingsErrorKey(error: unknown, writing = false) {
+  const { status, backendCode } = toManagementApiError(error)
+  if (status === 409 && backendCode === 'billing_settings_conflict')
+    return 'billingPage.settings.conflict'
   // This singleton route has no record ID that could account for a 404.
-  if (toManagementApiError(error).status === 404) return 'operationState.unsupported'
+  if (status === 404) return 'operationState.unsupported'
   if (error instanceof Error && error.message === 'billing_settings_contract_invalid')
     return 'operationState.invalid'
   return operationErrorKey(error, writing)
@@ -585,6 +598,9 @@ export function normalizeBillingSettingsResponse(
     serviceTierSource: source === 'response' ? 'response' : 'request',
     reportTimezone,
     publicModelPricing,
+    ...(typeof record.charge_private_credentials === 'boolean'
+      ? { chargePrivateCredentials: record.charge_private_credentials }
+      : {}),
     ...(Object.hasOwn(record, 'allow_unpriced_models')
       ? {
           allowUnpricedModels:
@@ -620,6 +636,9 @@ export async function updateBillingSettings(
     ...(input.publicModelPricing !== undefined
       ? { public_model_pricing: input.publicModelPricing }
       : {}),
+    ...(input.chargePrivateCredentials !== undefined
+      ? { charge_private_credentials: input.chargePrivateCredentials }
+      : {}),
   })
   const fields = Object.keys(input) as (keyof BillingSettingsUpdate)[]
   const mismatches = (value: BillingSettings) =>
@@ -627,7 +646,7 @@ export async function updateBillingSettings(
       const expected = key === 'reportTimezone' ? input.reportTimezone?.trim() : input[key]
       return expected !== undefined && value[key] !== expected
     })
-  if (input.allowUnpricedModels === undefined) {
+  if (input.allowUnpricedModels === undefined && input.chargePrivateCredentials === undefined) {
     const saved = normalizeBillingSettingsResponse(toRecord(response.data), response.data)
     if (!mismatches(saved).length) return saved
   }

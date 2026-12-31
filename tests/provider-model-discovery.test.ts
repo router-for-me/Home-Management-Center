@@ -69,6 +69,7 @@ for (const source of [
     const resource = snapshot.groups.find((group) => group.id === 'codex')!.resources[0]
     expect(resource.authIndex).toBe(source.index)
     expect(getProviderBindingAuthId(resource)).toBe(source.binding)
+    expect(resource.credentialIds).toEqual(source.key.id ? [source.key.id] : [])
     if (!source.index) return
 
     await fetchProviderDiscoveredModels(session, {
@@ -119,6 +120,10 @@ for (const source of [
       .resources[0]
     expect(resource.authIndex).toBe(source.index)
     expect(getProviderBindingAuthId(resource)).toBe(source.index)
+    const ids = source.group.keys.length
+      ? source.group.keys.flatMap((key) => ('id' in key ? [key.id] : []))
+      : [source.group.id]
+    expect(resource.credentialIds).toEqual(ids)
   })
 }
 

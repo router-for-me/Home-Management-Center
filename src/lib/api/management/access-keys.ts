@@ -8,7 +8,33 @@ type AccessKeysResponse = {
   api_key_entries?: unknown[]
 }
 
+export type AccessKeyType = 'public' | 'dedicated' | 'private_pool'
+
+const keyPrefixes: Record<AccessKeyType, string> = {
+  public: 'sk_public_',
+  dedicated: 'sk_private_',
+  private_pool: 'sk_pool_',
+}
+
+export function generateAccessKey(type: AccessKeyType = 'public') {
+  const bytes = crypto.getRandomValues(new Uint8Array(24))
+  return (
+    keyPrefixes[type] + Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
+  )
+}
+
+export function hasInvalidKeyPrefix(value: string, type: AccessKeyType = 'public') {
+  return Object.values(keyPrefixes).some(
+    (prefix) => prefix !== keyPrefixes[type] && value.startsWith(prefix),
+  )
+}
+
 export type AccessKeyResource = {
+  keyType?: AccessKeyType
+  privateKey?: boolean
+  authId?: string | null
+  channelsRemoved?: boolean
+  modelGroupsRemoved?: boolean
   id: string
   index: number
   numericId: number | null
@@ -123,8 +149,15 @@ export function normalizeAccessKey(value: unknown, index: number): AccessKeyReso
   const displayName = record ? readString(record, ['display_name']) : null
   const rawUserId = record ? readNumber(record, ['user_id', 'user-id']) : null
   const userId = rawUserId !== null && rawUserId > 0 ? rawUserId : null
+  const type = record?.key_type
+  const privateKey = type === 'dedicated' || type === 'private_pool'
 
   return {
+    keyType: privateKey || type === 'public' ? type : undefined,
+    privateKey,
+    authId: record ? readString(record, ['auth_id']) : null,
+    channelsRemoved: record?.channels_removed === true,
+    modelGroupsRemoved: record?.model_groups_removed === true,
     id: numericId != null ? String(numericId) : `${index}:${trimmed}`,
     index,
     numericId,
@@ -189,7 +222,7 @@ export async function createAccessKey(
   const nextInput = normalizeInput(input)
   const currentResources = readEntries(response.data)
     .map((item, index) => normalizeAccessKey(item, index))
-    .filter((item) => item.value)
+    .filter((item) => item.value && !item.privateKey)
   const nextValue = nextInput.value.trim()
   const nextEntry = toAccessKeyEntry({ ...nextInput, value: nextValue })
   const supportsStableIds =
@@ -217,6 +250,7 @@ export async function updateAccessKey(
 ) {
   const client = createManagementClient(session)
   const nextValue = input.value?.trim()
+  if (resource.privateKey && resource.numericId == null) throw new Error('dedicated_api_key')
   const displayNamePatch =
     input.displayName === undefined
       ? {}
@@ -227,9 +261,11 @@ export async function updateAccessKey(
       ...(resource.numericId != null ? { id: resource.numericId } : { index: resource.index }),
       value: {
         api_key: nextValue,
-        user_id: resource.userId ?? 0,
-        channels: resource.channelGroupIds,
-        model_groups: resource.modelGroupIds,
+        ...(!resource.privateKey && {
+          user_id: resource.userId ?? 0,
+          channels: resource.channelGroupIds,
+          model_groups: resource.modelGroupIds,
+        }),
       },
       ...displayNamePatch,
     })
@@ -251,6 +287,12 @@ export async function updateAccessKeyBindings(
   input: Omit<AccessKeyFormInput, 'value'>,
 ) {
   const client = createManagementClient(session)
+  if (
+    resource.privateKey &&
+    (resource.numericId == null || (input.userId !== undefined && input.userId !== resource.userId))
+  ) {
+    throw new Error('dedicated_api_key')
+  }
 
   await client.patch('/access/api-keys', {
     ...(resource.numericId != null ? { id: resource.numericId } : { api_key: resource.value }),
@@ -258,8 +300,8 @@ export async function updateAccessKeyBindings(
     ...(input.userId === undefined || input.userId === resource.userId
       ? {}
       : { user_id: input.userId ?? 0 }),
-    channels: input.channelGroupIds ?? [],
-    model_groups: input.modelGroupIds ?? [],
+    channels: input.channelGroupIds,
+    model_groups: input.modelGroupIds,
   })
 }
 
@@ -269,11 +311,14 @@ export async function replaceAccessKeys(
   snapshot: AccessKeysSnapshot,
 ) {
   const client = createManagementClient(session)
-  const currentEntries = snapshot.resources.filter((item) => item.value)
+  const currentEntries = snapshot.resources.filter((item) => item.value && !item.privateKey)
+  const protectedValues = new Set(
+    snapshot.resources.filter((item) => item.privateKey).map((item) => item.value),
+  )
   const currentByValue = new Map(currentEntries.map((entry) => [entry.value, entry]))
   const nextEntries = values
     .map((value) => value.trim())
-    .filter(Boolean)
+    .filter((value) => value && !protectedValues.has(value))
     .map((value) => {
       const currentEntry = currentByValue.get(value)
 
@@ -296,6 +341,7 @@ export async function deleteAccessKey(
   session: ManagementSessionInput,
   resource: AccessKeyResource,
 ) {
+  if (resource.privateKey) throw new Error('dedicated_api_key')
   const client = createManagementClient(session)
 
   await client.delete('/access/api-keys', {

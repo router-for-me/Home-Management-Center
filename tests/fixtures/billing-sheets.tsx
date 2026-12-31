@@ -203,6 +203,69 @@ if (scenario === 'cache-preference') {
   await click(button(copy.recovery.retry))
   assert.equal(window.sessionStorage.length, 1)
   assert.equal(submissions[1], submissions[2])
+} else if (scenario === 'charge-metering') {
+  const {
+    keyScope,
+    billingPage: { metering },
+    emptyValue,
+  } = en.common
+  const missing = emptyValue.notRecorded
+  const amount = new Intl.NumberFormat(undefined, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 8,
+  })
+  for (const [fields, key, scope, debit] of [
+    [
+      { key_type: 'dedicated', billing_scope: 'private', debited_amount: 0 },
+      keyScope.dedicated,
+      metering.independent,
+      0,
+    ],
+    [
+      { key_type: 'private_pool', billing_scope: 'standard', debited_amount: 1.25 },
+      keyScope.private_pool,
+      metering.standard,
+      -1.25,
+    ],
+    [
+      { key_type: 'private_pool', billing_scope: 'standard', debited_amount: 0 },
+      keyScope.private_pool,
+      metering.standard,
+      0,
+    ],
+    [
+      { key_type: '', billing_scope: 'standard', debited_amount: 1.25 },
+      missing,
+      metering.standard,
+      -1.25,
+    ],
+    [
+      {
+        key_type: 'public',
+        billing_scope: 'standard',
+        amount: 0.00000001,
+        debited_amount: 0.00000001,
+      },
+      keyScope.public,
+      metering.standard,
+      -0.00000001,
+    ],
+    [{ key_type: 'unknown', billing_scope: 'future' }, missing, missing, null],
+    [{}, missing, missing, null],
+  ] as const) {
+    const record = normalizeChargeRecord({ amount: 1.25, ...fields })
+    await render(<ChargeDetailSheet record={record} users={[]} />)
+    const values = new Map(
+      [...container.querySelectorAll('dt')].map((dt) => [
+        dt.textContent,
+        dt.nextElementSibling?.textContent,
+      ]),
+    )
+    assert.equal(values.get(keyScope.type), key)
+    assert.equal(values.get(metering.scope), scope)
+    assert.equal(values.get(metering.value), amount.format(record.amount!))
+    assert.equal(values.get(metering.debited), debit == null ? missing : amount.format(debit))
+  }
 } else if (scenario === 'charge-snapshot') {
   for (const [price, expected] of [
     [undefined, en.common.emptyValue.notRecorded],

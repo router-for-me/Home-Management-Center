@@ -2,25 +2,30 @@ import { useTranslation } from 'react-i18next'
 
 import type { ChargeRecord } from '@/lib/api/management/billing-types'
 import { COST_ITEM_KEY_TO_I18N } from '@/lib/billing/cost-items'
+import { formatCharge } from '@/lib/billing/metering'
 
 export function ChargeBreakdown({ record }: { record: ChargeRecord }) {
   const { t, i18n } = useTranslation()
   const bd = record.costBreakdown
+  const charge = formatCharge(record, t)
   const fmt = (value: number | null) =>
     value == null
       ? t('emptyValue.notRecorded')
       : value.toLocaleString(i18n.language, { maximumFractionDigits: 8 })
   const rows: Array<[string, string]> = [
+    [t('keyScope.type'), charge.key ?? t('emptyValue.notRecorded')],
+    [t('billingPage.metering.scope'), charge.scope ?? t('emptyValue.notRecorded')],
     [t('chargeAudit.base'), fmt(record.baseAmount)],
     [
-      t('requestEventsPage.detail.costBreakdown.billingMultiplier'),
+      t('billingPage.metering.multiplier'),
       record.billingMultiplier == null
         ? t('emptyValue.notRecorded')
         : record.billingMultiplier === 0
           ? t('chargeAudit.freeMultiplier')
           : '×' + record.billingMultiplier,
     ],
-    [t('requestEventsPage.detail.costBreakdown.total'), fmt(record.amount)],
+    [t('billingPage.metering.value'), charge.value],
+    [t('billingPage.metering.debited'), charge.debit],
     [t('chargeAudit.read'), fmt(record.billedCacheReadTokens)],
     [t('chargeAudit.write'), fmt(record.billedCacheWriteTokens)],
     [t('chargeAudit.reasoning'), fmt(record.billedReasoningTokens)],

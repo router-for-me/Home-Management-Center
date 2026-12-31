@@ -87,6 +87,7 @@ import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/compon
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { ProxyAssignment } from '@/features/config/proxy-assignment'
 import { getCredentialProviderLabel } from '@/features/credentials/credential-display'
 import { AccessGroupBindingsTable } from '@/features/users/access-group-bindings-table'
 import {
@@ -111,7 +112,11 @@ import type {
   AccessGroupKind,
   AccessGroupResource,
 } from '@/lib/api/management/access-groups'
-import type { AccessKeyResource } from '@/lib/api/management/access-keys'
+import {
+  type AccessKeyResource,
+  generateAccessKey,
+  hasInvalidKeyPrefix,
+} from '@/lib/api/management/access-keys'
 import { operationErrorKey } from '@/lib/api/management/operation'
 import {
   type UserApiFieldError,
@@ -362,14 +367,6 @@ function isBalanceOperationTarget(
   return target !== null
 }
 
-function generateAccessKey() {
-  const bytes = new Uint8Array(24)
-  window.crypto.getRandomValues(bytes)
-  const token = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
-
-  return `sk-${token}`
-}
-
 function userLabel(users: UserResource[], userId: number | null) {
   if (!userId) return null
   return users.find((user) => user.numericId === userId)?.username ?? `#${userId}`
@@ -380,8 +377,22 @@ function getUserKeys(keys: AccessKeyResource[], user: UserResource) {
   return keys.filter((key) => key.userId === user.numericId)
 }
 
-function getUnion(values: number[][]) {
-  return [...new Set(values.flat())]
+function userKeyScope(
+  keys: AccessKeyResource[],
+  groups: AccessGroupResource[],
+  field: 'channelGroupIds' | 'modelGroupIds',
+  t: TFunction,
+) {
+  if (!keys.length) return t('keyScope.none')
+  const usable = keys.filter((key) => !key.channelsRemoved && !key.modelGroupsRemoved)
+  if (!usable.length) return t('keyScope.blocked')
+  if (keys.some((key) => key.privateKey)) {
+    if (usable.length !== keys.length || new Set(usable.map((key) => key.keyType)).size > 1)
+      return t('keyScope.byKey')
+    if (usable.some((key) => !key[field].length)) return t('keyScope.noGroups')
+  }
+  const ids = [...new Set(usable.flatMap((key) => key[field]))]
+  return groupListLabel(groups, ids, t('usersPage.scopes.unrestricted'))
 }
 
 function createGroupSearchText(
@@ -404,7 +415,7 @@ function createGroupSearchText(
     .toLowerCase()
 }
 
-function StatusBadge({ deletedAt }: { deletedAt: string | null }) {
+function StatusBadge({ deletedAt, disabled }: { deletedAt: string | null; disabled?: boolean }) {
   const { t } = useTranslation()
   const deleted = Boolean(deletedAt)
 
@@ -412,17 +423,23 @@ function StatusBadge({ deletedAt }: { deletedAt: string | null }) {
     <span
       className={cn(
         'inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs font-medium',
-        deleted
+        deleted || disabled
           ? 'border-warning/35 bg-warning/12 text-warning-foreground dark:text-warning'
           : 'border-success/30 bg-success/10 text-success',
       )}
     >
-      {deleted ? (
+      {deleted || disabled ? (
         <AlertTriangle className="size-3" aria-hidden="true" />
       ) : (
         <CheckCircle2 className="size-3" aria-hidden="true" />
       )}
-      {deleted ? t('usersPage.status.deleted') : t('usersPage.status.active')}
+      {t(
+        deleted
+          ? 'usersPage.status.deleted'
+          : disabled
+            ? 'common.disabled'
+            : 'usersPage.status.active',
+      )}
     </span>
   )
 }
@@ -553,6 +570,7 @@ function AccessGroupsUnsupportedState() {
 
 function UserForm({
   multiplierSupported,
+  statusSupported,
   mode,
   user,
   periodLimitsSupported,
@@ -566,12 +584,15 @@ function UserForm({
   mutating: boolean
   onCancel: () => void
   multiplierSupported: boolean
+  statusSupported: boolean
   onSubmit: (input: UserFormInput) => Promise<void>
 }) {
   const { t } = useTranslation()
   const initialEditUser = mode === 'edit' ? user : null
   const [username, setUsername] = useState(() => (initialEditUser ? initialEditUser.username : ''))
   const [password, setPassword] = useState('')
+  const [disabled, setDisabled] = useState(initialEditUser?.disabled ?? false)
+  const [confirmDisable, setConfirmDisable] = useState(false)
   const [credits, setCredits] = useState(() =>
     initialEditUser ? String(initialEditUser.credits) : '0',
   )
@@ -601,6 +622,7 @@ function UserForm({
     setLocalError(null)
     setFieldErrors([])
     setUsername(editUser ? editUser.username : '')
+    setDisabled(editUser?.disabled ?? false)
     setPassword('')
     setCustomRate(editUser?.billingMultiplier != null)
     setRate(String(editUser?.billingMultiplier ?? 1))
@@ -705,6 +727,7 @@ function UserForm({
               ? null
               : undefined,
         username: trimmedUsername,
+        disabled: statusSupported ? disabled : undefined,
         password: password.trim() || undefined,
         credits: numericCredits,
         periodLimits,
@@ -728,6 +751,49 @@ function UserForm({
   return (
     <DrawerScaffoldForm onSubmit={(event) => void handleSubmit(event)}>
       <DrawerScaffoldBody className="grid gap-4">
+        {statusSupported && (
+          <>
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-label">{t('ownership.enabled')}</span>
+              <Switch
+                aria-label={t('ownership.enabled')}
+                disabled={mutating}
+                checked={!disabled}
+                onCheckedChange={(checked) => {
+                  if (!checked && mode === 'edit' && !initialEditUser?.disabled)
+                    setConfirmDisable(true)
+                  else setDisabled(!checked)
+                }}
+              />
+            </div>
+            {disabled && (
+              <p className="text-warning-foreground dark:text-warning text-meta">
+                {t('ownership.disableHint')}
+              </p>
+            )}
+            <AlertDialog open={confirmDisable} onOpenChange={setConfirmDisable}>
+              <AlertDialogContent className="max-h-[90dvh] overflow-auto">
+                <AlertDialogHeader>
+                  <AlertDialogTitle>{t('ownership.disable', { name: username })}</AlertDialogTitle>
+                  <AlertDialogDescription>{t('ownership.disableHint')}</AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    onClick={() => {
+                      setDisabled(true)
+                      setConfirmDisable(false)
+                    }}
+                  >
+                    {t('operationState.confirm')}
+                  </Button>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+          </>
+        )}
         <label className={fieldClassName}>
           <span>{t('usersPage.form.username')}</span>
           <Input
@@ -1066,12 +1132,14 @@ export function AccessKeyForm({
   onSubmit: (input: {
     value: string
     userId: number | null
-    channelGroupIds: number[]
-    modelGroupIds: number[]
+    channelGroupIds?: number[]
+    modelGroupIds?: number[]
   }) => Promise<void>
 }) {
   const { t } = useTranslation()
   const ownerUnavailableHintId = useId()
+  const [resetChannels, setResetChannels] = useState(false)
+  const [resetModels, setResetModels] = useState(false)
   const [value, setValue] = useState(() =>
     mode === 'edit' && accessKey ? accessKey.value : generateAccessKey(),
   )
@@ -1089,6 +1157,8 @@ export function AccessKeyForm({
   useEffect(() => {
     setLocalError(null)
     setValue(mode === 'edit' && accessKey ? accessKey.value : generateAccessKey())
+    setResetChannels(false)
+    setResetModels(false)
     setUserId(mode === 'edit' && accessKey ? normalizeBoundUserId(accessKey.userId) : null)
     setChannelGroupIds(mode === 'edit' && accessKey ? accessKey.channelGroupIds : [])
     setModelGroupIds(mode === 'edit' && accessKey ? accessKey.modelGroupIds : [])
@@ -1125,14 +1195,30 @@ export function AccessKeyForm({
       setLocalError(t('usersPage.form.validation.keyRequired'))
       return
     }
+    if (mode === 'create' && hasInvalidKeyPrefix(trimmedValue)) {
+      setLocalError(t('keyScope.prefix'))
+      return
+    }
+    const channels =
+      accessKey?.channelsRemoved && !channelGroupIds.length && !resetChannels
+        ? undefined
+        : channelGroupIds
+    const models =
+      accessKey?.modelGroupsRemoved && !modelGroupIds.length && !resetModels
+        ? undefined
+        : modelGroupIds
+    if (!channels && !models) {
+      setLocalError(t('keyScope.choose'))
+      return
+    }
 
     try {
       setLocalError(null)
       await onSubmit({
         value: trimmedValue,
         userId,
-        channelGroupIds,
-        modelGroupIds,
+        channelGroupIds: channels,
+        modelGroupIds: models,
       })
     } catch (error) {
       setLocalError(error instanceof Error ? error.message : String(error))
@@ -1145,17 +1231,24 @@ export function AccessKeyForm({
         <label className={fieldClassName}>
           <span>{t('usersPage.keys.keyValue')}</span>
           <Input
-            value={value}
+            value={accessKey?.privateKey ? accessKey.maskedValue : value}
             disabled={mutating || mode === 'edit'}
             className="font-mono text-xs"
             onChange={(event) => setValue(event.target.value)}
           />
         </label>
+        {accessKey?.privateKey && (
+          <p className="text-muted-foreground text-meta wrap-anywhere">
+            {t(`keyScope.${accessKey.keyType}`)} · {accessKey.authId ?? userLabel(users, userId)}
+            <br />
+            {t(`keyScope.${accessKey.keyType}Hint`)}
+          </p>
+        )}
         <label className={fieldClassName}>
           <span>{t('usersPage.keys.owner')}</span>
           <Select
             value={userId === null ? unassignedUserValue : String(userId)}
-            disabled={mutating}
+            disabled={mutating || accessKey?.privateKey}
             onValueChange={(nextValue) => {
               if (!nextValue) return
               if (nextValue === unassignedUserValue) {
@@ -1199,6 +1292,16 @@ export function AccessKeyForm({
           selected={channelGroupIds}
           onToggle={toggleChannelGroup}
         />
+        {accessKey?.channelsRemoved && !channelGroupIds.length && (
+          <label className="text-warning-foreground dark:text-warning text-body flex items-center gap-2">
+            <Checkbox
+              checked={resetChannels}
+              disabled={mutating}
+              onCheckedChange={(value) => setResetChannels(value === true)}
+            />
+            {t('keyScope.restoreChannels')}
+          </label>
+        )}
         <GroupCheckboxList
           label={t('usersPage.scopes.model')}
           emptyLabel={t('usersPage.form.noModelGroups')}
@@ -1206,8 +1309,18 @@ export function AccessKeyForm({
           selected={modelGroupIds}
           onToggle={toggleModelGroup}
         />
+        {accessKey?.modelGroupsRemoved && !modelGroupIds.length && (
+          <label className="text-warning-foreground dark:text-warning text-body flex items-center gap-2">
+            <Checkbox
+              checked={resetModels}
+              disabled={mutating}
+              onCheckedChange={(value) => setResetModels(value === true)}
+            />
+            {t('keyScope.restoreModels')}
+          </label>
+        )}
         <p className="text-muted-foreground text-sm leading-6">
-          {t('usersPage.keys.emptyScopeHint')}
+          {t(accessKey?.privateKey ? 'keyScope.privateHint' : 'usersPage.keys.emptyScopeHint')}
         </p>
         {localError ? (
           <div className="border-destructive/30 bg-destructive/10 text-destructive rounded-md border px-3 py-2 text-sm">
@@ -1580,7 +1693,7 @@ function BindingEditor({
   const { t } = useTranslation()
   const [target, setTarget] = useState(detail.targetId)
   const [ids, setIds] = useState(detail.channels)
-  const [inherit, setInherit] = useState(!ids.length)
+  const [inherit, setInherit] = useState(!ids.length && !detail.channelsRemoved)
   const [confirm, setConfirm] = useState(false)
   const [error, setError] = useState('')
   const model = detail.kind === 'model'
@@ -1592,6 +1705,7 @@ function BindingEditor({
     !live ||
     live.groupId !== detail.groupId ||
     live.targetId !== detail.targetId ||
+    live.channelsRemoved !== detail.channelsRemoved ||
     live.channels.join() !== detail.channels.join()
   const channels = inherit ? [] : ids
   const taken = new Set(
@@ -1611,7 +1725,8 @@ function BindingEditor({
     (model
       ? !w.capabilities.modelChannelBindings ||
         (!inherit && !ids.length) ||
-        (channels.length === detail.channels.length &&
+        (!detail.channelsRemoved &&
+          channels.length === detail.channels.length &&
           channels.every((id) => detail.channels.includes(id)))
       : !options.some((c) => c.authId === target))
   const save = async () => {
@@ -1625,8 +1740,9 @@ function BindingEditor({
       setError(t(operationErrorKey(e, true)))
     }
   }
+  const previousScope = detail.channelsRemoved ? t('keyScope.blocked') : describe(detail.channels)
   const summary =
-    (model ? detail.targetId + ' · ' + describe(detail.channels) : detail.targetId) +
+    (model ? detail.targetId + ' · ' + previousScope : detail.targetId) +
     ' → ' +
     (model ? describe(channels) : target)
   return (
@@ -1643,6 +1759,11 @@ function BindingEditor({
         </p>
         {model ? (
           <>
+            {detail.channelsRemoved && (
+              <p className="text-destructive text-body">
+                {t('usersPage.groups.detailChannelsRemoved')}
+              </p>
+            )}
             <label className="flex items-center gap-2 text-sm">
               <Switch checked={inherit} onCheckedChange={setInherit} />
               {t('usersPage.groups.detailChannelsInherit')}
@@ -1658,7 +1779,7 @@ function BindingEditor({
                     prev.includes(id) ? prev.filter((v) => v !== id) : [...prev, id],
                   )
                 }
-                hint={t('usersPage.groups.detailChannelsHint')}
+                hint={detail.channelsRemoved ? undefined : t('usersPage.groups.detailChannelsHint')}
               />
             ) : null}
           </>
@@ -1709,7 +1830,7 @@ function BindingEditor({
         </Button>
       </DrawerScaffoldFooter>
       <AlertDialog open={confirm} onOpenChange={setConfirm}>
-        <AlertDialogContent>
+        <AlertDialogContent className="max-h-[90dvh] overflow-y-auto">
           <AlertDialogHeader>
             <AlertDialogTitle>{t('bindingEdit.title')}</AlertDialogTitle>
             <AlertDialogDescription className="wrap-anywhere">
@@ -2197,14 +2318,14 @@ function UserDetailContent({
 }) {
   const { t } = useTranslation()
   const keys = getUserKeys(accessKeys, user)
-  const credentialScopeIds = getUnion(keys.map((key) => key.channelGroupIds))
-  const modelScopeIds = getUnion(keys.map((key) => key.modelGroupIds))
+  const credentialScope = userKeyScope(keys, channelGroups, 'channelGroupIds', t)
+  const modelScope = userKeyScope(keys, modelGroups, 'modelGroupIds', t)
 
   return (
-    <div className="grid gap-5 p-5">
+    <DrawerScaffoldBody className="grid gap-5">
       <div className="rounded-md border p-4">
         <div className="flex flex-wrap items-center gap-2">
-          <StatusBadge deletedAt={user.deletedAt} />
+          <StatusBadge deletedAt={user.deletedAt} disabled={user.disabled} />
           {user.hasPassword ? (
             <span className="bg-muted text-muted-foreground rounded-md border px-2 py-1 text-xs">
               {t('usersPage.detail.passwordStored')}
@@ -2217,6 +2338,13 @@ function UserDetailContent({
         </p>
       </div>
 
+      {user.proxyBinding && !user.deletedAt && (
+        <ProxyAssignment
+          key={user.id}
+          target={{ kind: 'user', id: user.id }}
+          userBinding={user.proxyBinding}
+        />
+      )}
       <div className="grid gap-3">
         <h3 className="text-sm font-semibold">{t('usersPage.detail.sections.profile')}</h3>
         <dl className="grid gap-2 text-sm">
@@ -2315,23 +2443,15 @@ function UserDetailContent({
           </div>
           <div className="rounded-md border px-3 py-2.5">
             <p className="text-muted-foreground text-xs">{t('usersPage.scopes.credential')}</p>
-            <p className="mt-1 break-words">
-              {groupListLabel(
-                channelGroups,
-                credentialScopeIds,
-                t('usersPage.scopes.unrestricted'),
-              )}
-            </p>
+            <p className="mt-1 break-words">{credentialScope}</p>
           </div>
           <div className="rounded-md border px-3 py-2.5">
             <p className="text-muted-foreground text-xs">{t('usersPage.scopes.model')}</p>
-            <p className="mt-1 break-words">
-              {groupListLabel(modelGroups, modelScopeIds, t('usersPage.scopes.unrestricted'))}
-            </p>
+            <p className="mt-1 break-words">{modelScope}</p>
           </div>
         </div>
       </div>
-    </div>
+    </DrawerScaffoldBody>
   )
 }
 
@@ -2504,8 +2624,7 @@ function PeriodResetDialog({
  * columns and defers the last term to CSS, the same way the request table does.
  */
 const userColumnWidths = {
-  select: '2.75rem',
-  user: '14rem',
+  user: '16.75rem',
   status: '8rem',
   credits: '10rem',
   periodLimits: '11rem',
@@ -2565,7 +2684,7 @@ function UsersTable({
     // without the table ever unmounting.
     resetKey: users,
   })
-  const userTableColumnCount = (showSecondary ? 9 : 3) + 1
+  const userTableColumnCount = showSecondary ? 9 : 3
 
   if (users.length === 0) {
     return <TableEmptyState kind="empty" className="m-0" title={t('usersPage.list.empty')} />
@@ -2574,7 +2693,7 @@ function UsersTable({
   return (
     <ContainedTable
       containerRef={tableContainerRef}
-      containerClassName="rounded-md border"
+      containerClassName="rounded-md border max-sm:-mx-4 max-sm:w-auto max-sm:rounded-none max-sm:border-x-0"
       /*
        * Fixed at every width, not just below 40rem. Virtualised rows mean the
        * layout only ever sees a window of the page, and an auto layout sizes its
@@ -2598,27 +2717,23 @@ function UsersTable({
             identity column takes whatever the others leave, so widening the
             checkbox here would come straight out of it.
           */}
-          <TableHead
-            className={showSecondary ? undefined : 'w-10'}
-            style={showSecondary ? { width: userColumnWidths.select } : undefined}
-          >
-            <Checkbox
-              checked={partiallySelected ? 'indeterminate' : allSelected}
-              disabled={selectableUsers.length === 0}
-              aria-label={t('usersPage.balance.bulk.selectAll')}
-              onCheckedChange={onToggleAll}
-            />
-          </TableHead>
-          {/* Below 40rem the identity column takes the remainder instead. */}
           <TableHead style={showSecondary ? { width: userColumnWidths.user } : undefined}>
-            <OverflowTooltipText
-              value={t('usersPage.list.user')}
-              overflowClassName="cursor-pointer"
-              tooltipClassName={userTableTooltipClassName}
-            />
+            <div className="flex min-w-0 items-center gap-3">
+              <Checkbox
+                checked={partiallySelected ? 'indeterminate' : allSelected}
+                disabled={selectableUsers.length === 0}
+                aria-label={t('usersPage.balance.bulk.selectAll')}
+                onCheckedChange={onToggleAll}
+              />
+              <OverflowTooltipText
+                value={t('usersPage.list.user')}
+                overflowClassName="cursor-pointer"
+                tooltipClassName={userTableTooltipClassName}
+              />
+            </div>
           </TableHead>
           <TableHead
-            className={showSecondary ? undefined : 'w-28'}
+            className={showSecondary ? undefined : 'w-24 px-1'}
             style={showSecondary ? { width: userColumnWidths.status } : undefined}
           >
             {t('usersPage.list.status')}
@@ -2657,8 +2772,8 @@ function UsersTable({
         {virtualRows.items.map(({ index }) => {
           const user = users[index]
           const keys = getUserKeys(accessKeys, user)
-          const credentialScopeIds = getUnion(keys.map((key) => key.channelGroupIds))
-          const modelScopeIds = getUnion(keys.map((key) => key.modelGroupIds))
+          const credentialScope = userKeyScope(keys, channelGroups, 'channelGroupIds', t)
+          const modelScope = userKeyScope(keys, modelGroups, 'modelGroupIds', t)
           const balanceTarget = toBalanceOperationTarget(user)
           const balanceDisabled = !balanceTarget
 
@@ -2672,26 +2787,37 @@ function UsersTable({
               ref={virtualRows.measureRow}
             >
               <TableCell>
-                <Checkbox
-                  checked={selectedUserIds.has(user.id)}
-                  disabled={balanceDisabled}
-                  aria-label={t('usersPage.balance.bulk.selectOne', {
-                    user: user.username,
-                  })}
-                  onCheckedChange={() => onToggleSelection(user)}
-                  onClick={(event) => event.stopPropagation()}
-                />
+                <div className="flex min-w-0 items-center gap-3 pr-2">
+                  <Checkbox
+                    checked={selectedUserIds.has(user.id)}
+                    disabled={balanceDisabled}
+                    aria-label={t('usersPage.balance.bulk.selectOne', {
+                      user: user.username,
+                    })}
+                    onCheckedChange={() => onToggleSelection(user)}
+                    onClick={(event) => event.stopPropagation()}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <OverflowTooltipText
+                      value={user.username}
+                      className="text-body font-medium"
+                      overflowClassName="cursor-pointer"
+                      tooltipClassName={userTableTooltipClassName}
+                    />
+                    {user.proxyBinding && (
+                      <p
+                        className="text-meta text-muted-foreground truncate"
+                        title={user.proxyBinding.proxyName ?? undefined}
+                      >
+                        {t(`assignment.${user.proxyBinding.status}`)} {user.proxyBinding.proxyName}{' '}
+                        · {user.proxyBinding.credentialCount ?? '—'}
+                      </p>
+                    )}
+                  </div>
+                </div>
               </TableCell>
-              <TableCell>
-                <OverflowTooltipText
-                  value={user.username}
-                  className="text-body font-medium"
-                  overflowClassName="cursor-pointer"
-                  tooltipClassName={userTableTooltipClassName}
-                />
-              </TableCell>
-              <TableCell>
-                <StatusBadge deletedAt={user.deletedAt} />
+              <TableCell className="max-sm:px-1">
+                <StatusBadge deletedAt={user.deletedAt} disabled={user.disabled} />
               </TableCell>
               {showSecondary ? (
                 <>
@@ -2710,22 +2836,14 @@ function UsersTable({
                   </TableCell>
                   <TableCell>
                     <OverflowTooltipText
-                      value={groupListLabel(
-                        channelGroups,
-                        credentialScopeIds,
-                        t('usersPage.scopes.unrestricted'),
-                      )}
+                      value={credentialScope}
                       overflowClassName="cursor-pointer"
                       tooltipClassName={userTableTooltipClassName}
                     />
                   </TableCell>
                   <TableCell>
                     <OverflowTooltipText
-                      value={groupListLabel(
-                        modelGroups,
-                        modelScopeIds,
-                        t('usersPage.scopes.unrestricted'),
-                      )}
+                      value={modelScope}
                       overflowClassName="cursor-pointer"
                       tooltipClassName={userTableTooltipClassName}
                     />
@@ -2810,6 +2928,14 @@ function AccessKeysTable({
    * cannot move there, so it is what survives.
    */
   const showSecondaryKeyColumns = useSecondaryColumns()
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const rows = useVirtualTableRows({
+    scrollRef,
+    rowCount: keys.length,
+    estimatedRowHeight: 82,
+    resetKey: keys[0]?.id,
+  })
+  const colSpan = showSecondaryKeyColumns ? 6 : 2
 
   if (keys.length === 0) {
     return <TableEmptyState kind="empty" className="m-0" title={t('usersPage.keys.empty')} />
@@ -2817,80 +2943,110 @@ function AccessKeysTable({
 
   return (
     <ContainedTable
+      containerRef={scrollRef}
       containerClassName="rounded-md border"
-      className={cn(!showSecondaryKeyColumns && 'table-fixed', 'sm:min-w-[920px]')}
+      className="table-fixed sm:min-w-[1080px]"
+      aria-rowcount={keys.length + 1}
     >
       <TableHeader className={stickyTableHeaderClassName}>
         <TableRow variant="static">
           <TableHead>{t('usersPage.keys.key')}</TableHead>
           {showSecondaryKeyColumns ? (
             <>
-              <TableHead>{t('usersPage.keys.owner')}</TableHead>
-              <TableHead>{t('usersPage.scopes.credential')}</TableHead>
-              <TableHead>{t('usersPage.scopes.model')}</TableHead>
-              <TableHead>{t('usersPage.keys.length')}</TableHead>
+              <TableHead className="w-36">{t('usersPage.keys.owner')}</TableHead>
+              <TableHead className="w-48">{t('usersPage.scopes.credential')}</TableHead>
+              <TableHead className="w-44">{t('usersPage.scopes.model')}</TableHead>
+              <TableHead className="w-24">{t('usersPage.keys.length')}</TableHead>
             </>
           ) : null}
           <TableHead className="table-sticky-action-head table-action-column-2 text-right">
-            {t('usersPage.list.actions')}
+            <span className={showSecondaryKeyColumns ? undefined : 'sr-only'}>
+              {t('usersPage.list.actions')}
+            </span>
           </TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
-        {keys.map((key) => (
-          <TableRow key={key.id} variant="resource" className="group">
-            <TableCell>
-              <p className="font-mono text-xs">{key.maskedValue}</p>
-              <p className="text-muted-foreground mt-1 text-xs">
-                {t('usersPage.keys.sequence', { index: key.index + 1 })}
-              </p>
-            </TableCell>
-            {showSecondaryKeyColumns ? (
-              <>
-                <TableCell>
-                  {userLabel(users, key.userId) ?? (
-                    <span className="text-muted-foreground">{t('usersPage.keys.unassigned')}</span>
-                  )}
-                </TableCell>
-                <TableCell className="max-w-[240px] truncate">
-                  {groupListLabel(
-                    channelGroups,
-                    key.channelGroupIds,
-                    t('usersPage.scopes.unrestricted'),
-                  )}
-                </TableCell>
-                <TableCell className="max-w-[240px] truncate">
-                  {groupListLabel(
-                    modelGroups,
-                    key.modelGroupIds,
-                    t('usersPage.scopes.unrestricted'),
-                  )}
-                </TableCell>
-                <TableCell>{key.length}</TableCell>
-              </>
-            ) : null}
-            <TableCell className="table-sticky-action-cell table-action-column-2 text-right transition-colors">
-              <RowActions
-                menuLabel={key.maskedValue}
-                actions={[
-                  {
-                    id: 'edit',
-                    label: t('usersPage.actions.edit'),
-                    icon: Pencil,
-                    onSelect: () => onEdit(key),
-                  },
-                  {
-                    id: 'delete',
-                    label: t('usersPage.actions.delete'),
-                    icon: Trash2,
-                    tone: 'destructive',
-                    onSelect: () => onDelete(key),
-                  },
-                ]}
-              />
-            </TableCell>
-          </TableRow>
-        ))}
+        <TableSpacerRow height={rows.paddingTop} colSpan={colSpan} />
+        {rows.items.map(({ index }) => {
+          const key = keys[index]
+          return (
+            <TableRow
+              key={key.id}
+              variant="resource"
+              className="group"
+              data-index={index}
+              aria-rowindex={index + 2}
+              ref={rows.measureRow}
+            >
+              <TableCell>
+                <p className="text-code truncate">{key.maskedValue}</p>
+                {key.keyType && (
+                  <p className="text-meta truncate" title={key.authId ?? undefined}>
+                    {t(`keyScope.${key.keyType}`)} {key.authId}
+                  </p>
+                )}
+                {(key.channelsRemoved || key.modelGroupsRemoved) && (
+                  <p className="text-destructive text-meta">{t('keyScope.blocked')}</p>
+                )}
+                <p className="text-muted-foreground mt-1 text-xs">
+                  {t('usersPage.keys.sequence', { index: key.index + 1 })}
+                </p>
+              </TableCell>
+              {showSecondaryKeyColumns ? (
+                <>
+                  <TableCell className="truncate">
+                    {userLabel(users, key.userId) ?? (
+                      <span className="text-muted-foreground">
+                        {t('usersPage.keys.unassigned')}
+                      </span>
+                    )}
+                  </TableCell>
+                  <TableCell className="max-w-[240px] truncate">
+                    {key.channelsRemoved
+                      ? t('keyScope.removed')
+                      : groupListLabel(
+                          channelGroups,
+                          key.channelGroupIds,
+                          t(key.privateKey ? 'keyScope.noGroups' : 'usersPage.scopes.unrestricted'),
+                        )}
+                  </TableCell>
+                  <TableCell className="max-w-[240px] truncate">
+                    {key.modelGroupsRemoved
+                      ? t('keyScope.removed')
+                      : groupListLabel(
+                          modelGroups,
+                          key.modelGroupIds,
+                          t(key.privateKey ? 'keyScope.noGroups' : 'usersPage.scopes.unrestricted'),
+                        )}
+                  </TableCell>
+                  <TableCell>{key.length}</TableCell>
+                </>
+              ) : null}
+              <TableCell className="table-sticky-action-cell table-action-column-2 text-right transition-colors">
+                <RowActions
+                  menuLabel={key.maskedValue}
+                  actions={[
+                    {
+                      id: 'edit',
+                      label: t('usersPage.actions.edit'),
+                      icon: Pencil,
+                      onSelect: () => onEdit(key),
+                    },
+                    !key.privateKey && {
+                      id: 'delete',
+                      label: t('usersPage.actions.delete'),
+                      icon: Trash2,
+                      tone: 'destructive',
+                      onSelect: () => onDelete(key),
+                    },
+                  ]}
+                />
+              </TableCell>
+            </TableRow>
+          )
+        })}
+        <TableSpacerRow height={rows.paddingBottom} colSpan={colSpan} />
       </TableBody>
     </ContainedTable>
   )
@@ -3288,6 +3444,7 @@ function BalanceOperationForm({
 export function UsersWorkbenchPage() {
   const { t } = useTranslation()
   const [activeTab, setActiveTab] = useState<UsersAccessTab>('users')
+  const [proxyId, setProxyId] = useState<string>()
   const [search, setSearch] = useState('')
   const [sheetMode, setSheetMode] = useState<SheetMode | null>(null)
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null)
@@ -3303,6 +3460,7 @@ export function UsersWorkbenchPage() {
   const selectedUserId =
     sheetMode?.type === 'user-detail' || sheetMode?.type === 'user-edit' ? sheetMode.user.id : null
   const workbench = useUserWorkbench({
+    proxyId,
     selectedUserId,
     loadCredentialCandidates,
     loadModelCandidates,
@@ -3311,6 +3469,16 @@ export function UsersWorkbenchPage() {
   })
 
   const users = workbench.users
+  const exits = new Map<string, string>()
+  for (const user of users) {
+    const binding = user.proxyBinding
+    if (!binding) continue
+    for (const item of [binding, ...binding.assignments]) {
+      if (item.proxyId) exits.set(item.proxyId, item.proxyName || item.proxyId)
+    }
+  }
+  if (proxyId && !exits.has(proxyId)) exits.set(proxyId, proxyId)
+  const shownUsers = proxyId ? workbench.proxyUsersQuery.data?.resources : users
   const accessKeys = workbench.accessKeys
   const channelGroups = workbench.groups?.channelGroups ?? []
   const channelGroupDetails = useMemo(() => {
@@ -3321,20 +3489,38 @@ export function UsersWorkbenchPage() {
   }, [workbench.groups, workbench.boundCredentials])
   const modelGroups = workbench.groups?.modelGroups ?? []
   const modelGroupDetails = workbench.groups?.modelGroupDetails ?? []
+  const deletingGroup = pendingDelete?.type === 'group' ? pendingDelete.group : null
+  const lastGroupKeys = deletingGroup
+    ? accessKeys.filter((key) => {
+        const ids = deletingGroup.kind === 'channel' ? key.channelGroupIds : key.modelGroupIds
+        return ids.length === 1 && ids[0] === deletingGroup.numericId
+      })
+    : []
+  const removesLastModelChannel =
+    deletingGroup?.kind === 'channel' &&
+    modelGroupDetails.some(
+      (row) =>
+        row.channelsRemoved === false &&
+        row.channels.length === 1 &&
+        row.channels[0] === deletingGroup.numericId,
+    )
   const accessGroupsAvailable = workbench.capabilities.accessGroups
   const normalizedSearch = search.trim().toLowerCase()
   const filteredUsers = useMemo(
     () =>
-      users.filter((user) =>
+      (shownUsers ?? []).filter((user) =>
         normalizedSearch
           ? [user.id, user.username].join(' ').toLowerCase().includes(normalizedSearch)
           : true,
       ),
-    [normalizedSearch, users],
+    [normalizedSearch, shownUsers],
   )
   const selectedUsers = useMemo(
-    () => users.filter((user) => selectedUserIds.has(user.id) && toBalanceOperationTarget(user)),
-    [selectedUserIds, users],
+    () =>
+      filteredUsers.filter(
+        (user) => selectedUserIds.has(user.id) && toBalanceOperationTarget(user),
+      ),
+    [selectedUserIds, filteredUsers],
   )
   const filteredKeys = useMemo(
     () =>
@@ -3343,6 +3529,8 @@ export function UsersWorkbenchPage() {
           ? [
               key.value,
               key.maskedValue,
+              key.authId ?? '',
+              key.keyType ?? '',
               userLabel(users, key.userId) ?? '',
               groupListLabel(channelGroups, key.channelGroupIds, ''),
               groupListLabel(modelGroups, key.modelGroupIds, ''),
@@ -3438,18 +3626,25 @@ export function UsersWorkbenchPage() {
   const handleDelete = async () => {
     if (!pendingDelete) return
 
-    if (pendingDelete.type === 'user') {
-      await workbench.deleteUser(pendingDelete.user)
-      toast.success(t('usersPage.toast.userDeleted'))
-    } else if (pendingDelete.type === 'key') {
-      await workbench.deleteAccessKey(pendingDelete.key)
-      toast.success(t('usersPage.toast.keyDeleted'))
-    } else if (pendingDelete.type === 'group') {
-      await workbench.deleteGroup(pendingDelete.group)
-      toast.success(t('usersPage.toast.groupDeleted'))
-    } else {
-      await workbench.deleteGroupDetail(pendingDelete.detail)
-      toast.success(t('usersPage.toast.bindingDeleted'))
+    try {
+      if (pendingDelete.type === 'user') {
+        await workbench.deleteUser(pendingDelete.user)
+        toast.success(t('usersPage.toast.userDeleted'))
+      } else if (pendingDelete.type === 'key') {
+        await workbench.deleteAccessKey(pendingDelete.key)
+        toast.success(t('usersPage.toast.keyDeleted'))
+      } else if (pendingDelete.type === 'group') {
+        await workbench.deleteGroup(pendingDelete.group)
+        toast.success(t('usersPage.toast.groupDeleted'))
+      } else {
+        await workbench.deleteGroupDetail(pendingDelete.detail)
+        toast.success(t('usersPage.toast.bindingDeleted'))
+      }
+    } catch (error) {
+      toast.error(
+        t(operationErrorKey(error instanceof Error ? (error.cause ?? error) : error, true)),
+      )
+      void workbench.refetch()
     }
 
     setPendingDelete(null)
@@ -3612,7 +3807,28 @@ export function UsersWorkbenchPage() {
 
           <TabsContent value="users" className="p-4">
             <div className="grid gap-3">
-              <div className="flex justify-end">
+              <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
+                {exits.size > 0 && (
+                  <Select
+                    value={proxyId ?? 'all'}
+                    onValueChange={(value) => {
+                      setProxyId(value === 'all' ? undefined : value)
+                      setSelectedUserIds(new Set())
+                    }}
+                  >
+                    <SelectTrigger size="md" className="sm:w-64" aria-label={t('assignment.proxy')}>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">{t('assignment.all')}</SelectItem>
+                      {Array.from(exits, ([id, name]) => (
+                        <SelectItem key={id} value={id}>
+                          {name} · {id}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
                 <Button size="md" onClick={() => setSheetMode({ type: 'user-create' })}>
                   <Plus className="size-4" aria-hidden="true" />
                   {t('usersPage.actions.newUser')}
@@ -3649,19 +3865,33 @@ export function UsersWorkbenchPage() {
                   </div>
                 </div>
               ) : null}
-              <UsersTable
-                users={filteredUsers}
-                accessKeys={accessKeys}
-                channelGroups={channelGroups}
-                modelGroups={modelGroups}
-                selectedUserIds={selectedUserIds}
-                onView={(user) => setSheetMode({ type: 'user-detail', user })}
-                onEdit={(user) => setSheetMode({ type: 'user-edit', user })}
-                onDelete={(user) => setPendingDelete({ type: 'user', user })}
-                onToggleSelection={toggleUserSelection}
-                onToggleAll={toggleFilteredUserSelection}
-                onBalanceOperation={openBalanceOperation}
-              />
+              {proxyId && workbench.proxyUsersQuery.isPending ? (
+                <Skeleton className="h-32 w-full" />
+              ) : proxyId && workbench.proxyUsersQuery.isError ? (
+                <div role="alert">
+                  {t('operationState.unavailable')}{' '}
+                  <Button
+                    variant="outline"
+                    onClick={() => void workbench.proxyUsersQuery.refetch()}
+                  >
+                    {t('operationState.retry')}
+                  </Button>
+                </div>
+              ) : (
+                <UsersTable
+                  users={filteredUsers}
+                  accessKeys={accessKeys}
+                  channelGroups={channelGroups}
+                  modelGroups={modelGroups}
+                  selectedUserIds={selectedUserIds}
+                  onView={(user) => setSheetMode({ type: 'user-detail', user })}
+                  onEdit={(user) => setSheetMode({ type: 'user-edit', user })}
+                  onDelete={(user) => setPendingDelete({ type: 'user', user })}
+                  onToggleSelection={toggleUserSelection}
+                  onToggleAll={toggleFilteredUserSelection}
+                  onBalanceOperation={openBalanceOperation}
+                />
+              )}
             </div>
           </TabsContent>
 
@@ -3798,6 +4028,11 @@ export function UsersWorkbenchPage() {
           </DrawerScaffoldHeader>
           {sheetMode?.type === 'user-create' || sheetMode?.type === 'user-edit' ? (
             <UserForm
+              statusSupported={
+                sheetMode.type === 'user-edit'
+                  ? sheetMode.user.disabled !== undefined
+                  : users.some((u) => u.disabled !== undefined)
+              }
               multiplierSupported={
                 sheetMode.type === 'user-edit'
                   ? sheetMode.user.billingMultiplier !== undefined
@@ -3988,13 +4223,13 @@ export function UsersWorkbenchPage() {
       <AlertDialog
         open={Boolean(pendingDelete)}
         onOpenChange={(open) => {
-          if (!open) setPendingDelete(null)
+          if (!open && !workbench.mutating) setPendingDelete(null)
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent className="max-h-[90dvh] overflow-y-auto">
           <AlertDialogHeader>
             <AlertDialogTitle>{t('usersPage.delete.title')}</AlertDialogTitle>
-            <AlertDialogDescription>
+            <AlertDialogDescription className="wrap-anywhere">
               {pendingDelete?.type === 'detail' && pendingDelete.detail.kind === 'channel' ? (
                 <>
                   {t('usersPage.delete.credentialBinding', {
@@ -4011,39 +4246,52 @@ export function UsersWorkbenchPage() {
                     )}
                 </>
               ) : pendingDelete ? (
-                t(`usersPage.delete.${pendingDelete.type}`, {
-                  name:
-                    pendingDelete.type === 'user'
-                      ? pendingDelete.user.username
-                      : pendingDelete.type === 'key'
-                        ? pendingDelete.key.maskedValue
-                        : pendingDelete.type === 'group'
-                          ? groupLabel(
-                              pendingDelete.group.kind === 'channel' ? channelGroups : modelGroups,
-                              pendingDelete.group.numericId,
-                            )
-                          : pendingDelete.detail.targetId,
-                })
+                t(
+                  pendingDelete.type === 'user' && pendingDelete.user.proxyBinding
+                    ? 'ownership.deleteUser'
+                    : `usersPage.delete.${pendingDelete.type}`,
+                  {
+                    name:
+                      pendingDelete.type === 'user'
+                        ? pendingDelete.user.username
+                        : pendingDelete.type === 'key'
+                          ? pendingDelete.key.maskedValue
+                          : pendingDelete.type === 'group'
+                            ? groupLabel(
+                                pendingDelete.group.kind === 'channel'
+                                  ? channelGroups
+                                  : modelGroups,
+                                pendingDelete.group.numericId,
+                              )
+                            : pendingDelete.detail.targetId,
+                  },
+                )
               ) : null}
+              {lastGroupKeys.some((key) => key.keyType === 'public') && (
+                <span className="mt-2 block">{t('usersPage.delete.lastPublicGroup')}</span>
+              )}
+              {lastGroupKeys.some((key) => key.privateKey) && (
+                <span className="mt-2 block">{t('usersPage.delete.lastPrivateGroup')}</span>
+              )}
+              {removesLastModelChannel && (
+                <span className="mt-2 block">{t('usersPage.delete.lastModelChannel')}</span>
+              )}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={workbench.mutating}>
               {t('common.cancel')}
             </AlertDialogCancel>
-            <AlertDialogAction
-              className="bg-destructive hover:bg-destructive/90 focus-visible:ring-destructive/20 dark:bg-destructive/60 dark:focus-visible:ring-destructive/40 text-white"
+            <Button
+              variant="destructive"
               disabled={workbench.mutating}
-              onClick={(event) => {
-                event.preventDefault()
-                void handleDelete()
-              }}
+              onClick={() => void handleDelete()}
             >
               {workbench.mutating ? (
                 <Loader2 className="size-4 animate-spin" aria-hidden="true" />
               ) : null}
               {t('usersPage.actions.delete')}
-            </AlertDialogAction>
+            </Button>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
