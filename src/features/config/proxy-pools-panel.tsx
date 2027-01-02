@@ -230,7 +230,9 @@ export function ProxyPoolsPanel({ enabled }: { enabled: boolean }) {
         <div className="text-body grid gap-1 tabular-nums">
           <p>
             {t('pool.health', stats)} · {t('pool.usage', stats)} ·{' '}
-            {t('pool.load', { value: Math.round(stats.loadRatio * 100) })}
+            {stats.capacity === 0
+              ? t('pool.paused')
+              : t('pool.load', { value: Math.round(stats.loadRatio * 100) })}
           </p>
           <p className="text-meta text-muted-foreground">{t('pool.breakdown', stats)}</p>
         </div>
@@ -405,12 +407,14 @@ export function ProxyPoolsPanel({ enabled }: { enabled: boolean }) {
                     {showSecondary && (
                       <>
                         {stats && (
-                          <TableCell className="tabular-nums">
+                          <TableCell className="wrap-anywhere whitespace-normal tabular-nums">
                             {slots ? (
                               <div title={t('pool.breakdown', slots)}>
                                 <p>
                                   {slots.credentials + slots.reserved} / {slots.capacity} ·{' '}
-                                  {Math.round(slots.loadRatio * 100)}%
+                                  {slots.capacity === 0
+                                    ? t('pool.paused')
+                                    : `${Math.round(slots.loadRatio * 100)}%`}
                                 </p>
                                 <p className="text-muted-foreground text-meta">
                                   {t('pool.free', slots)}
@@ -423,13 +427,18 @@ export function ProxyPoolsPanel({ enabled }: { enabled: boolean }) {
                         )}
                         <TableCell className="tabular-nums">{resource.priority}</TableCell>
                         <TableCell>
-                          <div className="flex items-center gap-1">
+                          <div className="flex flex-wrap items-center gap-1">
                             <ProxyTestResultBadge result={resource.lastTestResult} />
-                            {slots && (
-                              <span className="text-meta">
-                                {resource.consecutiveFailures}/{resource.failureThreshold}
-                              </span>
-                            )}
+                            {resource.consecutiveFailures !== null &&
+                              resource.consecutiveFailures > 0 &&
+                              resource.failureThreshold !== null && (
+                                <span className="text-meta whitespace-normal">
+                                  {t('pool.checks', {
+                                    failures: resource.consecutiveFailures,
+                                    threshold: resource.failureThreshold,
+                                  })}
+                                </span>
+                              )}
                           </div>
                           <p className="text-muted-foreground text-meta mt-1 truncate">
                             {formatDateTime(

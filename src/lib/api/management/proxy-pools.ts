@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-import { createManagementClient } from '@/lib/api/management/client'
+import { createManagementClient, toManagementApiError } from '@/lib/api/management/client'
 import type { ManagementSessionInput } from '@/lib/api/management/types'
 
 type UnknownRecord = Record<string, unknown>
@@ -204,6 +204,20 @@ export async function fetchProxyPools(session: ManagementSessionInput) {
   }
 }
 
+export function proxyPoolSaveError(cause: unknown) {
+  const { backendCode, code, status, message } = toManagementApiError(cause)
+  if (backendCode === 'proxy_unavailable') return { reason: 'unavailable' }
+  if (backendCode === 'invalid_body') {
+    if (message === 'duplicate proxy') return { reason: 'duplicate' }
+    if (message === 'expected a SOCKS5 URL with a host and port') return { reason: 'socksRequired' }
+  }
+  if (code === 'not-found') return { reason: 'unsupported' }
+  if (code === 'network') return { reason: 'network' }
+  // Only show machine-readable codes. Free-form errors can contain proxy credentials.
+  const safeCode = backendCode && /^[a-z][a-z0-9_]{0,63}$/.test(backendCode) ? backendCode : null
+  return { reason: 'other', detail: [status, safeCode].filter(Boolean).join(' · ') }
+}
+
 export async function createProxyPool(session: ManagementSessionInput, input: ProxyPoolInput) {
   const client = createManagementClient(session)
   await client.post('/proxy/proxy-pools', toProxyPoolPayload(input))
@@ -214,11 +228,21 @@ export async function updateProxyPool(
   resource: ProxyPoolItem,
   input: Partial<ProxyPoolInput>,
 ) {
-  const client = createManagementClient(session)
-  await client.patch(
-    `/proxy/proxy-pools/${encodeURIComponent(resource.id)}`,
-    toProxyPoolPayload(input),
+  const previous: UnknownRecord = toProxyPoolPayload({
+    ...resource,
+    maxUsers: resource.slots?.capacity,
+    failureThreshold: resource.failureThreshold ?? undefined,
+    checkIntervalSeconds: resource.checkIntervalSeconds ?? undefined,
+    note: resource.note ?? '',
+  })
+  const patch = Object.fromEntries(
+    Object.entries(toProxyPoolPayload(input)).filter(
+      ([key, value]) => value !== undefined && value !== previous[key],
+    ),
   )
+  if (!Object.keys(patch).length) return
+  const client = createManagementClient(session)
+  await client.patch(`/proxy/proxy-pools/${encodeURIComponent(resource.id)}`, patch)
 }
 
 export async function deleteProxyPool(session: ManagementSessionInput, resource: ProxyPoolItem) {

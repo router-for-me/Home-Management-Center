@@ -26,8 +26,10 @@ import {
   fetchProxyPools,
   importProxies,
   patchProxies,
+  proxyPoolSaveError,
   setProxyAssignment,
   testProxies,
+  updateProxyPool,
 } from '@/lib/api/management/proxy-pools'
 import { fetchUsersSnapshot, userPatch } from '@/lib/api/management/users'
 
@@ -297,6 +299,57 @@ describe('fixed exits', () => {
       checkIntervalSeconds: 0,
     })
     expect((await fetchProxyPools(session)).stats).toBeNull()
+  })
+  test('edits only the capacity of an existing proxy and preserves explicit zero', async () => {
+    const proxyUrl = 'socks5://192.0.2.1:1080'
+    const requests = responses({
+      items: [
+        {
+          ...slots,
+          id: 'west',
+          name: 'West',
+          proxy_url: proxyUrl,
+          enabled: true,
+          priority: 0,
+          max_users: 0,
+          failure_threshold: 1,
+          check_interval_seconds: 0,
+        },
+      ],
+    })
+    const [proxy] = (await fetchProxyPools(session)).items
+    const input = {
+      name: 'West',
+      proxyUrl,
+      enabled: true,
+      priority: 0,
+      maxUsers: 4,
+      failureThreshold: 1,
+      checkIntervalSeconds: 0,
+      note: '',
+    }
+    await updateProxyPool(session, proxy, input)
+    if (!proxy.slots) throw new Error('Missing proxy capacity')
+    await updateProxyPool(
+      session,
+      { ...proxy, slots: { ...proxy.slots, capacity: 4 } },
+      { maxUsers: 0 },
+    )
+    expect(requests.slice(1).map((r) => [r.method, r.path, r.body])).toEqual([
+      ['patch', '/proxy/proxy-pools/west', { max_users: 4 }],
+      ['patch', '/proxy/proxy-pools/west', { max_users: 0 }],
+    ])
+  })
+  test('explains capacity errors without displaying raw proxy URLs', () => {
+    const base = { status: 400, backendCode: 'invalid_body' }
+    expect(proxyPoolSaveError({ ...base, message: 'duplicate proxy' }).reason).toBe('duplicate')
+    expect(
+      proxyPoolSaveError({ ...base, message: 'expected a SOCKS5 URL with a host and port' }).reason,
+    ).toBe('socksRequired')
+    expect(proxyPoolSaveError({ ...base, message: 'socks5://user:secret@host:1080' })).toEqual({
+      reason: 'other',
+      detail: '400 · invalid_body',
+    })
   })
   test('line-level import results and per-exit tests preserve partial failures and explicit zero settings', async () => {
     const report = {

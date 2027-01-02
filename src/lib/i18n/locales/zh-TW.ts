@@ -201,6 +201,10 @@ export const zhTW = {
       load: '負載 {{value}}%',
       free: '保留 {{reserved}} · 可用 {{remaining}}',
       slots: '佔用 / 容量',
+      paused: '暫停新分配',
+      socksRequired:
+        '分配憑證需要有效的 SOCKS5 或 SOCKS5H 位址。請指定主機和連接埠，移除結尾的斜線、路徑、參數和片段。',
+      saveFailed: '代理設定儲存失敗。',
       capacity: '憑證容量',
       threshold: '連續失敗門檻',
       interval: '檢查間隔（秒）',

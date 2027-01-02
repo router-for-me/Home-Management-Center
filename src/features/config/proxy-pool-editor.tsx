@@ -32,8 +32,11 @@ import {
 import { Sheet, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { Textarea } from '@/components/ui/textarea'
 import type { useProxyPoolsWorkbench } from '@/features/config/use-proxy-pools-workbench'
-import { toManagementApiError } from '@/lib/api/management/client'
-import type { ProxyPoolItem, ProxyPoolSettings } from '@/lib/api/management/proxy-pools'
+import {
+  type ProxyPoolItem,
+  type ProxyPoolSettings,
+  proxyPoolSaveError,
+} from '@/lib/api/management/proxy-pools'
 
 export type ProxyEditorMode =
   | { type: 'create' }
@@ -140,12 +143,14 @@ export function ProxyPoolEditor({
       } else {
         if (!name) return setError(t('configPage.proxyPools.validation.nameRequired'))
         if (!proxyUrl) return setError(t('configPage.proxyPools.validation.urlRequired'))
-        if (
-          !URL.canParse(proxyUrl) ||
-          !/^(?:https?|socks5h?):\/\//i.test(proxyUrl) ||
-          !new URL(proxyUrl).hostname
-        ) {
-          return setError(t('configPage.proxyPools.validation.urlInvalid'))
+        if (proxyUrl !== resource?.proxyUrl) {
+          try {
+            if (!/^(?:https?|socks5h?):\/\//i.test(proxyUrl) || !new URL(proxyUrl).hostname) {
+              return setError(t('configPage.proxyPools.validation.urlInvalid'))
+            }
+          } catch {
+            return setError(t('configPage.proxyPools.validation.urlInvalid'))
+          }
         }
         if (/^https?:/i.test(proxyUrl) && settings.maxUsers) return setError(t('pool.http'))
         if (settings.priority === undefined)
@@ -179,14 +184,13 @@ export function ProxyPoolEditor({
       }
       onClose(true)
     } catch (cause) {
-      const { backendCode, code } = toManagementApiError(cause)
-      setError(
-        backendCode === 'proxy_unavailable'
-          ? t('pool.unavailable')
-          : code === 'not-found'
-            ? t('configPage.proxyPools.unsupported')
-            : t('configPage.proxyPools.toast.actionFailed'),
-      )
+      const { reason, detail } = proxyPoolSaveError(cause)
+      if (reason === 'unavailable') return setError(t('pool.unavailable'))
+      if (reason === 'duplicate') return setError(t('pool.duplicate'))
+      if (reason === 'socksRequired') return setError(t('pool.socksRequired'))
+      if (reason === 'unsupported') return setError(t('configPage.proxyPools.unsupported'))
+      if (reason === 'network') return setError(t('privateErrors.network'))
+      setError([t('pool.saveFailed'), detail].filter(Boolean).join(' '))
     }
   }
 
