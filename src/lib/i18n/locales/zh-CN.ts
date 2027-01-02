@@ -201,6 +201,10 @@ export const zhCN = {
       load: '负载 {{value}}%',
       free: '预留 {{reserved}} · 可用 {{remaining}}',
       slots: '占用 / 容量',
+      paused: '暂停新分配',
+      socksRequired:
+        '分配凭证需要有效的 SOCKS5 或 SOCKS5H 地址。请指定主机和端口，去掉末尾的斜杠、路径、参数和片段。',
+      saveFailed: '代理设置保存失败。',
       capacity: '凭证容量',
       threshold: '连续失败阈值',
       interval: '检查间隔（秒）',

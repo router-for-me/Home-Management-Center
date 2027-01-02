@@ -229,6 +229,10 @@ export const en = {
       load: '{{value}}% load',
       free: '{{reserved}} reserved · {{remaining}} free',
       slots: 'Used / capacity',
+      paused: 'Assignments paused',
+      socksRequired:
+        'Assignments require a valid SOCKS5 or SOCKS5H URL with a host and port. Remove any trailing slash, path, query or fragment.',
+      saveFailed: 'Could not save proxy settings.',
       capacity: 'Credential slots',
       threshold: 'Failure threshold',
       interval: 'Check interval (seconds)',
